@@ -19,7 +19,7 @@ load_dotenv()
 # 2. 配置（可被环境变量覆盖，方便不同部署环境切换）
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-MODEL_NAME = os.getenv("DEEPSEEK_MODEL", "deepseek-v4-flash")
+MODEL_NAME = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 
 # sqlite 记忆库（放在项目内的 db 目录，避免相对路径飘移）
 DB_PATH = Path(__file__).resolve().parent.parent.parent / "db" / "smart_medical_ai.db"
