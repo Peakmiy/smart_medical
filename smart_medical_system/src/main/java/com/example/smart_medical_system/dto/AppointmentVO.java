@@ -1,0 +1,42 @@
+package com.example.smart_medical_system.dto;
+
+import com.example.smart_medical_system.entity.Appointment;
+import lombok.Data;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/**
+ * 患者预约列表返回视图对象，包含医生姓名和科室名称。
+ */
+@Data
+public class AppointmentVO {
+    private Long id;
+    private Long patientId;
+    private Long doctorId;
+    private Long scheduleId;
+    private LocalDate appointmentDate;
+    private String period;
+    private String status;
+    private LocalDateTime createTime;
+    private LocalDateTime payTime;
+    private String doctorName;
+    private String doctorTitle;
+    private String departmentName;
+
+    public static AppointmentVO from(Appointment a, String doctorName, String doctorTitle, String departmentName) {
+        AppointmentVO vo = new AppointmentVO();
+        vo.setId(a.getId());
+        vo.setPatientId(a.getPatientId());
+        vo.setDoctorId(a.getDoctorId());
+        vo.setScheduleId(a.getScheduleId());
+        vo.setAppointmentDate(a.getAppointmentDate());
+        vo.setPeriod(a.getPeriod());
+        vo.setStatus(a.getStatus());
+        vo.setCreateTime(a.getCreateTime());
+        vo.setPayTime(a.getPayTime());
+        vo.setDoctorName(doctorName);
+        vo.setDoctorTitle(doctorTitle);
+        vo.setDepartmentName(departmentName);
+        return vo;
+    }
+}

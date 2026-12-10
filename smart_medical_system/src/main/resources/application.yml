@@ -1,0 +1,63 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: smart_medical_system
+  datasource:
+    url: jdbc:mysql://localhost:3306/smart_medical?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: 123456
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: 192.168.220.128
+      port: 6379
+      password: 123321
+      database: 0
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+# AI
+ai:
+  # 直连大模型（备用；目前导诊已委托给 smart_medical_agent）
+#  openai:
+#    api-key: ${DEEPSEEK_API_KEY:}
+#    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+#    chat:
+#      options:
+#        model: ${DEEPSEEK_MODEL:deepseek-v4-flash}
+  # Python 导诊 agent（smart_medical_agent）地址
+  agent:
+    base-url: http://localhost:8001
+    chat-path: /api/v1/chat/stream
+
+# JWT 配置
+jwt:
+  secret: ZGZzZDU0NjU0NjU0NjU0NjU0NjU0NjU0NjU0
+  # access token 有效期：30 分钟（1800000 毫秒）
+  expiration: 1800000
+  # refresh token 有效期：7 天（604800000 毫秒）
+  refresh-expiration: 604800000
+
+# token配置
+token:
+  # 令牌自定义标识
+  header: Authorization
+  # 令牌密钥
+  secret: abcdefghijklmnopqrstuvwxyz
+  # 令牌有效期（默认30分钟）
+  expireTime: 30
+
+# 日志
+logging:
+  level:
+    com.example: debug

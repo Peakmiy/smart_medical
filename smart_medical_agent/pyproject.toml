@@ -1,0 +1,20 @@
+[project]
+name = "smart-medical-agent"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.13"
+dependencies = [
+    "agents>=1.4.0",
+    "fastapi>=0.139.0",
+    "langchain>=1.3.13",
+    "langchain-deepseek>=1.1.0",
+    "langchain-tavily>=0.2.18",
+    "langgraph-checkpoint-sqlite>=3.1.0",
+    "openai>=2.45.0",
+    "python-dotenv>=1.2.2",
+    "uvicorn>=0.51.0",
+]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true

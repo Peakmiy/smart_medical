@@ -1,0 +1,22 @@
+package com.example.smart_medical_system.entity;
+
+import com.baomidou.mybatisplus.annotation.*;
+import lombok.Data;
+import java.time.LocalDateTime;
+
+@Data
+@TableName("consultation")
+public class Consultation {
+    @TableId(type = IdType.AUTO)
+    private Long id;
+    private Long appointmentId;
+    private Long patientId;
+    private Long doctorId;
+    private String status;
+    @TableField(fill = FieldFill.INSERT)
+    private LocalDateTime createTime;
+    private LocalDateTime startTime;
+    private LocalDateTime endTime;
+    @TableField(fill = FieldFill.INSERT_UPDATE)
+    private LocalDateTime updateTime;
+}

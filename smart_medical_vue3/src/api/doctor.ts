@@ -1,0 +1,25 @@
+import api from './index'
+
+export const doctorApi = {
+  login: (data: { username: string; password: string }) => api.post('/doctor/login', data),
+  getProfile: () => api.get('/doctor/profile'),
+  updateProfile: (data: any) => api.put('/doctor/profile', data),
+  changePassword: (data: any) => api.put('/doctor/password', data),
+  getSchedules: (params?: any) => api.get('/doctor/schedules', { params }),
+  addSchedule: (data: any) => api.post('/doctor/schedules', data),
+  batchSchedule: (data: any) => api.post('/doctor/schedules/batch', data),
+  getAppointments: (params?: any) => api.get('/doctor/appointments', { params }),
+  getAppointmentTrend: () => api.get('/doctor/statistics/appointments/trend'),
+  confirmAppointment: (id: number) => api.put(`/doctor/appointments/${id}/confirm`),
+  getConsultations: (params?: any) => api.get('/doctor/consultations', { params }),
+  finishConsultation: (id: number) => api.put(`/doctor/consultations/${id}/finish`),
+  getMessages: (id: number, params?: any) => api.get(`/consultations/${id}/messages`, { params }),
+  sendMessage: (id: number, data: any) => api.post(`/consultations/${id}/messages`, data),
+  getConsultationByAppointment: (appointmentId: number) => api.get(`/consultations/by-appointment/${appointmentId}`),
+  createMedicalRecord: (data: any) => api.post('/doctor/medical-records', data),
+  updateMedicalRecord: (id: number, data: any) => api.put(`/doctor/medical-records/${id}`, data),
+  getMedicalRecord: (appointmentId: number) => api.get(`/doctor/medical-records/${appointmentId}`),
+  createPrescription: (data: any) => api.post('/doctor/prescriptions', data),
+  getPrescriptions: (recordId: number) => api.get(`/doctor/prescriptions/${recordId}`),
+  searchMedicines: (keyword: string) => api.get('/doctor/medicines', { params: { keyword, page: 1, size: 100 } }),
+}
