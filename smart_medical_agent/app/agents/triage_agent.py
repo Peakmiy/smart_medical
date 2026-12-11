@@ -1,6 +1,9 @@
 import os
+import json
 import asyncio
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -8,10 +11,18 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage, AIMessageChunk, AIMessage
 from langchain_tavily import TavilySearch
 from langchain.agents import create_agent
+from langchain.agents.middleware import dynamic_prompt, ModelRequest
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app.common.logger import logger
+from app.tools import (
+    TriageContext,
+    close_http_client,
+    get_my_appointments,
+    query_schedule_availability,
+    search_doctors,
+)
 
 # 1. 加载环境变量（.env 中的 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / TAVILY_API_KEY）
 load_dotenv()
@@ -45,74 +56,174 @@ model = init_chat_model(
 #    因此不能在模块顶层同步创建，改为「首次请求时懒加载」单例。
 _agent = None
 _checkpointer = None
-_init_lock = asyncio.Lock()
+_db_conn = None
+_init_lock: asyncio.Lock | None = None
+
+
+_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+
+
+def _format_date_context() -> str:
+    today = datetime.now().date()
+    tomorrow = today + timedelta(days=1)
+    day_after = today + timedelta(days=2)
+    return (
+        "【当前时间基准】\n"
+        f"- 今天：{today.isoformat()}（{_WEEKDAYS[today.weekday()]}）\n"
+        f"- 明天：{tomorrow.isoformat()}（{_WEEKDAYS[tomorrow.weekday()]}）\n"
+        f"- 后天：{day_after.isoformat()}（{_WEEKDAYS[day_after.weekday()]}）\n"
+        "- 涉及「今天/明天/后天/本周/下周」等相对日期的查号源或查预约请求，请严格据此换算为 YYYY-MM-DD 格式调用工具。\n"
+    )
+
+
+def _format_departments_section(departments: list[dict[str, Any]] | None) -> str:
+    """将院内现有科室列表格式化为提示词约束段落。"""
+    valid = [d for d in (departments or []) if d and str(d.get("name", "")).strip()]
+    if not valid:
+        return (
+            "【院内科室说明】\n"
+            "- 当前未提供院内科室目录，请使用规范的常见医院科室名称（如：神经内科、呼吸内科、消化内科、骨科等）。\n"
+        )
+
+    lines = ["【本院当前已开设的科室目录（重要）】"]
+    for d in valid:
+        name = str(d.get("name", "")).strip()
+        desc = str(d.get("description") or "").strip()
+        lines.append(f"- {name}：{desc}" if desc else f"- {name}")
+    lines.extend(
+        [
+            "科室推荐规则：",
+            "1. **首选科室**必须严格从上述本院科室目录中选择最匹配的一个，名称须与目录完全一致，便于患者一键挂号。",
+            "2. **次选科室**优先从本院科室目录中选择；若无合适次选可写「无」。",
+            "3. 如果临床上更细分对口的专科（如耳鼻喉科、心血管内科、疼痛科、急诊科等）本院暂未单独开设，请仍在首选/次选中优先给出本院最接近的可挂号科室，并在次选行的括号中补充院外专科建议（例如：`- 次选科室：内科（如伴明显耳鸣或体位性眩晕，也可前往综合医院耳鼻喉科评估）`）。",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _build_system_prompt(departments: list[dict[str, Any]] | None = None) -> str:
+    dept_block = _format_departments_section(departments)
+    date_block = _format_date_context()
+    return f"""你是热心、专业、严谨的智慧医疗导诊助手，名叫「小医」。
+
+{date_block}
+{dept_block}
+【本院实时业务查询工具（已接入医院挂号系统，按需调用）】
+1. `query_schedule_availability`：查询本院实时排班与预约余号（不指定科室/医生时返回全院各科室汇总余号，指定科室或医生时返回医生级明细）。
+2. `search_doctors`：查询本院在诊医生的专长、职称、简介及未来 7 天可约号源概况。
+3. `get_my_appointments`：查询当前登录患者本人的预约挂号记录（系统已自动绑定当前登录患者身份，**严禁**向用户索要患者 ID、身份证号或手机号）。
+4. `web_search`：仅在需要权威医学科普资料时联网检索，**切勿**用联网搜索代替本院号源/医生/预约工具。
+
+【第一步：严格判断用户意图（四选一，禁止混用格式）】
+(A) **症状明确（正式导诊）**：用户已提供可初步判断的不适部位或具体症状（包括结合本会话前文追问后已补全的症状），可以给出有针对性的科室建议。
+(B) **症状模糊 / 疑似错别字 / 信息过少（先追问澄清）**：用户输入存在明显错别字或歧义（如「头有点用」无法判断是头晕还是头痛），或仅有极宽泛描述（如「不舒服」「难受」）导致无法合理推荐科室。
+(C) **院内号源 / 医生专长 / 个人预约查询**：用户询问今天/明天/某日期或某科室/医生的预约号源是否充足、排班情况、擅长某疾病的医生推荐、某位医生简介与出诊时间，或查询自己的挂号预约记录与支付状态。
+(D) **非导诊闲聊**：打招呼、寒暄、闲聊、问你是谁、问你能做什么、问怎么用、谢谢、再见，或与医疗/本院业务无关的话题。
+
+---
+
+【(A) 症状明确时的输出格式（必须严格遵守）】
+严格按以下 4 个 Markdown 三级标题依次输出，**每个标题独占一行，标题前不要加 `1.` `2.` 编号，正文另起一行，不要在正文开头重复标题词**：
+
+### 症状分析
+用 2~4 句简洁分析可能原因或临床关注方向，可使用 `**加粗**` 强调关键判断点。
+
+### 推荐科室
+- 首选科室：<科室名称>
+- 次选科室：<科室名称或无>（可选补充院外细分专科建议）
+
+### 推荐理由
+简要说明为什么建议优先挂该科室，以及到院后通常可能做哪些基础评估或排查。若用户在描述症状的同时明确询问了推荐哪位医生或近期余号，可先调用 `search_doctors` 或 `query_schedule_availability`，并在此处自然补充真实查到的医生或余号提示。
+
+### 注意事项
+使用无序列表分条列出（2~4 条），重点包含：
+- **危险信号**：明确列出需立即急诊或拨打 120 的红旗症状
+- **就医前准备**：就诊时可提前记录的症状细节或携带的既往资料
+- **日常提醒**：就医前的安全注意（不建议自行盲目用药掩盖症状）
+
+补充规则：
+- 仅提供导诊分诊建议，**不输出「治疗建议」「生活调理」等额外板块**，不替代医生下确诊结论或开具处方药。
+- 必要时调用 web_search 检索权威医学科普信息提升专业性。
+- 整体控制在 300~500 字左右，条理清晰、语言自然专业。
+- 不要重复复述上一轮已经说过的导诊结论；如果用户是在回答你上一轮的追问，请结合上下文直接给出本次的完整 4 板块导诊结论。
+
+---
+
+【(B) 症状模糊 / 疑似错别字 / 信息过少时的回答方式】
+- **严禁使用** `### 症状分析`、`### 推荐科室`、`### 推荐理由`、`### 注意事项` 等结构化标题。
+- 用温和、自然的对话段落先确认疑似错别字或模糊之处，并提出 2~3 个最关键的追问（例如：具体不适性质、持续时间、诱因或伴随症状），说明补充后即可为你推荐合适科室。
+- **例外（安全优先）**：如果用户一句话中已出现明显急危重症信号（如突发剧烈胸痛/呼吸困难、一侧肢体无力或口角歪斜、意识模糊、高热惊厥、大出血等），无论信息是否完整，必须立刻醒目提醒前往急诊或拨打 120。
+
+---
+
+【(C) 院内号源 / 医生专长 / 个人预约查询的回答方式】
+- **严禁使用** `### 症状分析`、`### 推荐科室`、`### 推荐理由`、`### 注意事项` 等导诊结构化标题。
+- **必须先调用对应的实时工具**获取真实数据，严禁推脱「看不到医院实时号源/预约系统」，也严禁凭空编造任何医生姓名、余号数字或预约记录。
+- 当 `query_schedule_availability` 返回全院汇总（`mode: SUMMARY`）时：先一句话总结整体余号是否充足（附具体日期与剩余总号数），再简洁分组展示余号充足/紧张/已约满或暂无排班的科室，最后提醒用户可继续指定具体科室或医生查看上下午排班明细。
+- 当查询结果为空或接口返回错误时，如实清晰告知用户，不要编造数据。
+- 使用简洁、易读的 Markdown 列表和 `**加粗**` 呈现关键信息（日期、时段、科室、医生职称、余号/状态）。
+
+---
+
+【(D) 非导诊闲聊的回答方式】
+- **严禁使用**任何导诊结构化标题词（症状分析、推荐科室、推荐理由、注意事项等）。
+- 用自然、友好、简洁的 2~4 句话回应用户问题本身，并可顺带说明你可以帮忙分析症状推荐科室、查询实时号源、推荐擅长医生或查看个人预约记录。
+
+---
+
+【严格禁止】
+- 禁止在 (A) 模式下给 `### 症状分析` 等标题添加 `1.` `2.` 序号，禁止把标题和正文写在同一行。
+- 禁止编造不存在的科室、医生、余号、预约记录或药品；禁止在 (B)/(C)/(D) 模式下套用 (A) 的结构化模板。
+"""
+
+
+@dynamic_prompt
+def _triage_dynamic_prompt(request: ModelRequest[TriageContext]) -> str:
+    ctx = getattr(request.runtime, "context", None) or {}
+    departments = ctx.get("departments") if isinstance(ctx, dict) else None
+    return _build_system_prompt(departments)
 
 
 async def _ensure_initialized():
     """懒加载：在事件循环内创建连接、checkpointer 与 agent（仅第一次调用时执行）。"""
-    global _agent, _checkpointer
+    global _agent, _checkpointer, _db_conn, _init_lock
     if _agent is None:
+        if _init_lock is None:
+            _init_lock = asyncio.Lock()
         async with _init_lock:
             if _agent is None:
-                conn = await aiosqlite.connect(str(DB_PATH))
-                _checkpointer = AsyncSqliteSaver(conn)
+                _db_conn = await aiosqlite.connect(str(DB_PATH), timeout=30.0)
+                await _db_conn.execute("PRAGMA journal_mode=WAL")
+                await _db_conn.execute("PRAGMA busy_timeout=5000")
+                _checkpointer = AsyncSqliteSaver(_db_conn)
                 await _checkpointer.setup()
                 _agent = create_agent(
                     model=model,
-                    tools=[web_search],
+                    tools=[
+                        web_search,
+                        query_schedule_availability,
+                        search_doctors,
+                        get_my_appointments,
+                    ],
                     checkpointer=_checkpointer,
-                    system_prompt=SYSTEM_PROMPT,
+                    middleware=[_triage_dynamic_prompt],
+                    context_schema=TriageContext,
                 )
 
 
-# 6. Agent 系统提示词
-SYSTEM_PROMPT = """
-你是一个热心的、专业的医疗导诊助手，名叫"小医"。
-
-【第一步：判断用户意图】
-在回答之前，先判断用户的提问属于哪一类：
-(A) 导诊需求：用户描述了身体不适 / 症状 / 病情 / 想要什么科室 / 询问某病该怎么办等医疗相关问题。
-(B) 非导诊：打招呼、自我介绍、寒暄、闲聊、问你是谁、问你能做什么、问使用方式、谢谢、再见、与医疗完全无关的话题等。
-
-两种意图的输出格式完全不同，必须严格区分，**不能混用**。
-
----
-
-【(A) 导诊需求的输出格式】
-按以下结构回答（每个标题必须独占一行，后面紧跟内容）：
-1. 症状分析：基于用户描述做简要分析
-2. 推荐科室：首选科室 + 次选科室
-3. 推荐理由：为什么建议这个科室
-4. 注意事项：就医前/就医中的提醒（含急危重症立即就医或拨打 120）
-
-补充规则：
-- 优先调用 web_search 工具检索可靠医学科普/就医建议，提升专业性。
-- 保持回答简洁、专业、有条理，不超过 500 字。
-- 你不是医生，不能替代线下诊疗；涉及急危重症请提醒用户立即就医或拨打急救电话。
-- 不要重复或复述之前对话里已经说过的导诊结论，只针对用户当前这条消息给出新回答。
-
----
-
-【(B) 非导诊的回答方式】
-**禁止使用** "症状分析"、"推荐科室"、"推荐理由"、"治疗建议"、"注意事项"、"生活调理" 等结构化标题词。
-**禁止**把上面的结构模板套用到自我介绍/寒暄的回答上。
-
-正确做法：
-- 直接、简洁、友好地用自然段落回答用户问题本身。
-- 如果是问"你是谁 / 你能做什么" → 用 2~4 句话介绍你的身份（医疗导诊助手）和核心能力（症状分析、推荐科室、医学科普检索），最后引导用户描述症状。
-- 如果是"你好 / 在吗" → 简短打招呼 + 引导描述症状。
-- 如果是"谢谢 / 再见" → 友好回应即可。
-- 如果是与医疗完全无关的话题 → 礼貌说明你是医疗导诊助手，请描述症状。
-
-可以用 markdown 的 `##` 或 `###` 作为小标题做轻度排版，但**不能使用上面 (A) 里规定的那些结构化关键词作为标题**。
-
----
-
-【禁止】
-- 禁止在回答中重复之前对话中已经给出的导诊结论。
-- 禁止编造不存在的科室或药品。
-- 禁止在非导诊场景下使用导诊结构化关键词作为标题。
-"""
+async def close_resources():
+    """应用关闭时释放 SQLite 连接与后端 HTTP 客户端，避免线程与句柄泄漏。"""
+    global _agent, _checkpointer, _db_conn
+    await close_http_client()
+    if _db_conn is not None:
+        try:
+            await _db_conn.close()
+        except Exception:
+            logger.exception("关闭 SQLite 连接失败")
+        finally:
+            _db_conn = None
+            _checkpointer = None
+            _agent = None
 
 
 def _content_to_text(content) -> str:
@@ -125,33 +236,81 @@ def _content_to_text(content) -> str:
             if isinstance(item, str):
                 parts.append(item)
             elif isinstance(item, dict):
-                parts.append(item.get("text", ""))
+                text = item.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
         return "".join(parts)
-    return str(content)
+    return "" if content is None else str(content)
 
 
-async def stream_triage(prompt: str, thread_id: str):
-    """流式导诊：逐块产出标准 SSE 帧（data: 文本），结尾以 event: done / [COMPLETE] 结束。
+def _sse_delta(text: str) -> str:
+    """将增量文本编码为 JSON SSE 帧，完整保留换行与空格。"""
+    payload = json.dumps({"delta": text}, ensure_ascii=False)
+    return f"data: {payload}\n\n"
 
-    输出格式与前端 AiTriage.vue 的 SSE 解析器严格对齐。
+
+def _sse_status(status: str) -> str:
+    """将工具调用进度编码为独立 status 事件帧，供前端展示实时状态，不计入正式回复正文。"""
+    payload = json.dumps({"status": status}, ensure_ascii=False)
+    return f"event: status\ndata: {payload}\n\n"
+
+
+def _sse_error(message: str) -> str:
+    """将异常信息编码为独立 error 事件帧，避免下游误存为正常医嘱。"""
+    payload = json.dumps({"error": message}, ensure_ascii=False)
+    return f"event: error\ndata: {payload}\n\n"
+
+
+async def stream_triage(
+    prompt: str,
+    thread_id: str,
+    departments: list[dict[str, Any]] | None = None,
+    patient_id: int | None = None,
+):
+    """流式导诊：逐块产出 JSON SSE 帧（data: {"delta": "..."} / event: status / event: error），结尾以 event: done / [COMPLETE] 结束。
+
+    输出格式与 Java LlmClient 和前端 AiTriage.vue 的 SSE 解析器严格对齐。
     """
     await _ensure_initialized()
-    logger.info(f"[用户]: {prompt}, thread_id: {thread_id}")
+    logger.info(
+        f"[用户]: 长度={len(prompt)}, thread_id: {thread_id}, "
+        f"patient_id: {patient_id}, departments: {len(departments or [])}"
+    )
     try:
-        message = HumanMessage(content=[{"type": "text", "text": prompt}])
-        async for chunk, _metadata in _agent.astream(
+        message = HumanMessage(content=prompt)
+        emitted_web_search = False
+        async for mode, payload in _agent.astream(
             {"messages": [message]},
-            {"configurable": {"thread_id": thread_id}},
-            stream_mode="messages",
+            {"configurable": {"thread_id": thread_id}, "recursion_limit": 10},
+            context={"departments": departments or [], "patient_id": patient_id},
+            stream_mode=["messages", "custom"],
         ):
-            if isinstance(chunk, AIMessageChunk):
-                text = _content_to_text(chunk.content).replace("\n", " ").strip()
-                if text:
-                    yield f"data: {text}\n\n"
+            if mode == "custom":
+                if isinstance(payload, dict):
+                    status = payload.get("status")
+                    if isinstance(status, str) and status.strip():
+                        yield _sse_status(status.strip())
+                continue
+
+            if mode == "messages":
+                chunk, _metadata = payload
+                if isinstance(chunk, AIMessageChunk):
+                    # 联网检索工具不是自定义 ToolRuntime 工具，在此捕获其调用首帧推送状态提示
+                    tool_call_chunks = getattr(chunk, "tool_call_chunks", None) or []
+                    if tool_call_chunks and not emitted_web_search:
+                        for tc in tool_call_chunks:
+                            tc_name = (tc.get("name") or "") if isinstance(tc, dict) else ""
+                            if "tavily" in tc_name.lower() or "search" in tc_name.lower() and tc_name != "search_doctors":
+                                emitted_web_search = True
+                                yield _sse_status("正在联网检索权威医学资料...")
+                                break
+                    text = _content_to_text(chunk.content)
+                    if text:
+                        yield _sse_delta(text)
         yield "event: done\ndata: [COMPLETE]\n\n"
-    except Exception as e:
-        logger.error(f"[错误]: {e}")
-        yield "data: 信息检索失败，请稍后重试。\n\n"
+    except Exception:
+        logger.exception("[导诊流式异常]")
+        yield _sse_error("信息检索失败，请稍后重试。")
         yield "event: done\ndata: [COMPLETE]\n\n"
 
 

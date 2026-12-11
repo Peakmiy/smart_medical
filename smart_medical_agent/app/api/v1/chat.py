@@ -8,10 +8,17 @@ router = APIRouter()
 
 @router.post("/chat/stream")
 async def chat_endpoint(request: ChatRequest):
-    """流式导诊对话（标准 SSE：data: 文本块 ... 结尾 event: done / [COMPLETE]）。"""
+    """流式导诊对话（标准 SSE：data: {"delta": "..."} / event: status / event: error ... 结尾 event: done / [COMPLETE]）。"""
+    departments = [d.model_dump() for d in request.departments]
     return StreamingResponse(
-        stream_triage(request.message, request.thread_id),
+        stream_triage(
+            request.message,
+            request.thread_id,
+            departments=departments,
+            patient_id=request.patient_id,
+        ),
         media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

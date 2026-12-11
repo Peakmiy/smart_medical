@@ -35,8 +35,8 @@
             @current-change="load"
         />
     </div>
-    <el-dialog v-model="showForm" :title="editing?'编辑科室':'添加科室'" width="400px">
-        <el-form :model="form">
+    <el-dialog v-model="showForm" :title="editing?'编辑科室':'添加科室'" width="440px" append-to-body>
+        <el-form :model="form" label-width="80px">
             <el-form-item label="科室名称">
                 <el-input v-model="form.name"/>
             </el-form-item>
@@ -57,8 +57,9 @@
 
 <script setup lang="ts">
 import {ref,onMounted} from "vue";
+import {showApiError} from "@/api";
 import {adminApi} from "@/api/admin";
-import {ElMessage} from "element-plus";
+import {ElMessage, ElMessageBox} from "element-plus";
 
 const tableData=ref([]),
     showForm=ref(false),
@@ -96,21 +97,43 @@ function edit(row:any){
 }
 
 async function submit(){
-    if(editing.value)await adminApi.updateDepartment(editing.value,form.value);
-    else await adminApi.addDepartment(form.value);
-    ElMessage.success('保存成功');
-    showForm.value=false;
-    load()
+    if(!form.value.name?.trim()){
+        ElMessage.warning('请输入科室名称');
+        return;
+    }
+    try {
+        if(editing.value)await adminApi.updateDepartment(editing.value,form.value);
+        else await adminApi.addDepartment(form.value);
+        ElMessage.success('保存成功');
+        showForm.value=false;
+        load()
+    } catch (e: any) {
+        showApiError(e, '保存失败')
+    }
 }
 async function del(id:number){
-    await adminApi.deleteDepartment(id);
-    ElMessage.success('删除成功');
-    load()
+    try {
+        await ElMessageBox.confirm('确定要删除该科室吗？', '删除确认', {
+            confirmButtonText: '确认删除',
+            cancelButtonText: '取消',
+            type: 'warning'
+        })
+        await adminApi.deleteDepartment(id);
+        ElMessage.success('删除成功');
+        load()
+    } catch (e: any) {
+        if (e !== 'cancel' && e !== 'close') {
+            showApiError(e, '删除失败')
+        }
+    }
 }
 onMounted(load)
 </script>
 
 <style scoped>
+h2 {
+  margin-bottom: 16px;
+}
 .toolbar {
   display: flex;
   align-items: center;

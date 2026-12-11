@@ -86,13 +86,15 @@
 </template>
 
 <script setup lang="ts">
-import {ref,onMounted,computed} from "vue";
+import {ref,onMounted,onBeforeUnmount,computed} from "vue";
 import {adminApi} from "@/api/admin";
 import * as echarts from 'echarts'
 import { Document, CircleCheck, TrendCharts, OfficeBuilding, UserFilled, Avatar, FirstAidKit, ArrowRight } from '@element-plus/icons-vue'
 
 const stats=ref({total:0,paid:0});
 const trendChart = ref<HTMLElement | null>(null)
+let chartInstance: echarts.ECharts | null = null
+const handleResize = () => chartInstance?.resize()
 
 const today = computed(() => {
   return new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
@@ -105,7 +107,10 @@ const conversionRate = computed(() => {
 
 function initChart(data: number[]) {
   if(!trendChart.value) return
-  const chart = echarts.init(trendChart.value)
+  if(chartInstance) {
+    chartInstance.dispose()
+  }
+  chartInstance = echarts.init(trendChart.value)
   const option = {
     grid: { top: 20, right: 20, bottom: 24, left: 36 },
     tooltip: { trigger: 'axis' },
@@ -133,9 +138,16 @@ function initChart(data: number[]) {
       }
     }]
   }
-  chart.setOption(option)
-  window.addEventListener('resize', () => chart.resize())
+  chartInstance.setOption(option)
+  window.removeEventListener('resize', handleResize)
+  window.addEventListener('resize', handleResize)
 }
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
+  chartInstance?.dispose()
+  chartInstance = null
+})
 
 onMounted(
     async()=>{

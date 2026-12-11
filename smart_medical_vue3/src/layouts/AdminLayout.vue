@@ -73,11 +73,13 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { DataAnalysis, OfficeBuilding, UserFilled, Avatar, FirstAidKit, Calendar, TrendCharts, User, SwitchButton } from '@element-plus/icons-vue'
 
 const route = useRoute(), router = useRouter(), store = useUserStore()
+onMounted(() => store.refresh())
 function logout() { store.logoutCurrent(); router.push('/admin/login') }
 </script>
 

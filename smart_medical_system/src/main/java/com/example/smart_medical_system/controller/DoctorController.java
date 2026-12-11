@@ -1,6 +1,7 @@
 package com.example.smart_medical_system.controller;
 
 import com.example.smart_medical_system.common.Result;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.*;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
@@ -10,11 +11,9 @@ import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/doctor")
@@ -34,100 +33,99 @@ public class DoctorController {
     }
 
     @GetMapping("/profile")
-    public Result<?> getProfile(Authentication auth) {
-        return Result.ok(doctorService.getProfile((Long) auth.getPrincipal()));
+    public Result<?> getProfile() {
+        return Result.ok(doctorService.getProfile(AuthContext.getCurrentUserId()));
     }
 
     @PutMapping("/profile")
-    public Result<?> updateProfile(Authentication auth, @RequestBody Doctor update) {
-        doctorService.updateProfile((Long) auth.getPrincipal(), update);
+    public Result<?> updateProfile(@RequestBody Doctor update) {
+        doctorService.updateProfile(AuthContext.getCurrentUserId(), update);
         return Result.ok();
     }
 
     @PutMapping("/password")
-    public Result<?> changePassword(Authentication auth, @RequestBody PasswordChangeRequest req) {
-        doctorService.changePassword((Long) auth.getPrincipal(), req);
+    public Result<?> changePassword(@RequestBody PasswordChangeRequest req) {
+        doctorService.changePassword(AuthContext.getCurrentUserId(), req);
         return Result.ok();
     }
 
     @GetMapping("/schedules")
-    public Result<?> getSchedules(Authentication auth,
-                                  @RequestParam(defaultValue = "1") int page,
+    public Result<?> getSchedules(@RequestParam(defaultValue = "1") int page,
                                   @RequestParam(defaultValue = "10") int size) {
         return Result.ok(scheduleMapper.selectPage(new Page<>(page, size),
                 new LambdaQueryWrapper<Schedule>()
-                        .eq(Schedule::getDoctorId, auth.getPrincipal())
+                        .eq(Schedule::getDoctorId, AuthContext.getCurrentUserId())
                         .orderByAsc(Schedule::getScheduleDate)));
     }
 
     @PostMapping("/schedules")
-    public Result<?> addSchedule(Authentication auth, @RequestBody ScheduleRequest req) {
-        return Result.ok(doctorService.addSchedule((Long) auth.getPrincipal(), req));
+    public Result<?> addSchedule(@RequestBody ScheduleRequest req) {
+        return Result.ok(doctorService.addSchedule(AuthContext.getCurrentUserId(), req));
     }
 
     @PostMapping("/schedules/batch")
-    public Result<?> batchSchedule(Authentication auth, @RequestBody BatchScheduleRequest req) {
-        doctorService.batchSchedule((Long) auth.getPrincipal(), req);
+    public Result<?> batchSchedule(@RequestBody BatchScheduleRequest req) {
+        doctorService.batchSchedule(AuthContext.getCurrentUserId(), req);
         return Result.ok();
     }
 
     @GetMapping("/appointments")
-    public Result<?> listAppointments(Authentication auth,
-                                       @RequestParam(required = false) String status,
+    public Result<?> listAppointments(@RequestParam(required = false) String status,
                                        @RequestParam(defaultValue = "1") int page,
                                        @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(appointmentService.listByDoctor((Long) auth.getPrincipal(), status, page, size));
+        return Result.ok(appointmentService.listByDoctor(AuthContext.getCurrentUserId(), status, page, size));
     }
 
     @GetMapping("/statistics/appointments/trend")
-    public Result<?> appointmentTrend(Authentication auth) {
-        return Result.ok(doctorService.getAppointmentTrend((Long) auth.getPrincipal()));
+    public Result<?> appointmentTrend() {
+        return Result.ok(doctorService.getAppointmentTrend(AuthContext.getCurrentUserId()));
     }
 
     @PutMapping("/appointments/{id}/confirm")
-    public Result<?> confirmAppointment(@PathVariable Long id, Authentication auth) {
-        appointmentService.confirmAppointment(id, (Long) auth.getPrincipal());
+    public Result<?> confirmAppointment(@PathVariable Long id) {
+        appointmentService.confirmAppointment(id, AuthContext.getCurrentUserId());
         return Result.ok();
     }
 
     @GetMapping("/consultations")
-    public Result<?> listConsultations(Authentication auth,
-                                        @RequestParam(defaultValue = "1") int page,
+    public Result<?> listConsultations(@RequestParam(defaultValue = "1") int page,
                                         @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(consultationService.listByDoctor((Long) auth.getPrincipal(), page, size));
+        return Result.ok(consultationService.listByDoctor(AuthContext.getCurrentUserId(), page, size));
     }
 
     @PutMapping("/consultations/{id}/finish")
-    public Result<?> finishConsultation(@PathVariable Long id, Authentication auth) {
-        consultationService.finishConsultation(id, (Long) auth.getPrincipal());
+    public Result<?> finishConsultation(@PathVariable Long id) {
+        consultationService.finishConsultation(id, AuthContext.getCurrentUserId());
         return Result.ok();
     }
 
     @PostMapping("/medical-records")
-    public Result<?> createMedicalRecord(Authentication auth, @RequestBody MedicalRecordRequest req) {
-        return Result.ok(medicalRecordService.create((Long) auth.getPrincipal(), req));
+    public Result<?> createMedicalRecord(@RequestBody MedicalRecordRequest req) {
+        return Result.ok(medicalRecordService.create(AuthContext.getCurrentUserId(), req));
     }
 
     @PutMapping("/medical-records/{id}")
-    public Result<?> updateMedicalRecord(@PathVariable Long id, Authentication auth,
+    public Result<?> updateMedicalRecord(@PathVariable Long id,
                                           @RequestBody MedicalRecordRequest req) {
-        medicalRecordService.update(id, (Long) auth.getPrincipal(), req);
+        medicalRecordService.update(id, AuthContext.getCurrentUserId(), req);
         return Result.ok();
     }
 
     @GetMapping("/medical-records/{appointmentId}")
     public Result<?> getMedicalRecord(@PathVariable Long appointmentId) {
-        return Result.ok(medicalRecordService.getByAppointmentId(appointmentId));
+        return Result.ok(medicalRecordService.getByAppointmentId(
+                appointmentId, AuthContext.getCurrentUserId(), AuthContext.ROLE_DOCTOR));
     }
 
     @PostMapping("/prescriptions")
     public Result<?> createPrescription(@RequestBody PrescriptionRequest req) {
-        return Result.ok(prescriptionService.create(req));
+        return Result.ok(prescriptionService.create(AuthContext.getCurrentUserId(), req));
     }
 
     @GetMapping("/prescriptions/{recordId}")
     public Result<?> getPrescriptions(@PathVariable Long recordId) {
-        return Result.ok(prescriptionService.getByRecordId(recordId));
+        return Result.ok(prescriptionService.getByRecordId(
+                recordId, AuthContext.getCurrentUserId(), AuthContext.ROLE_DOCTOR));
     }
 
     @GetMapping("/medicines")

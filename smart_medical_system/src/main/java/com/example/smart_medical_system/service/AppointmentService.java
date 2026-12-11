@@ -22,4 +22,6 @@ public interface AppointmentService {
     void confirmAppointment(Long appointmentId, Long doctorId);
 
     Appointment getById(Long id);
+
+    AppointmentVO getDetailById(Long id, Long currentUserId, String currentRole);
 }

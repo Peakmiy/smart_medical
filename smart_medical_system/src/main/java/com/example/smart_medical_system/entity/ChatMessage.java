@@ -16,4 +16,6 @@ public class ChatMessage {
     private String imageUrl;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime sendTime;
+    @TableField(exist = false)
+    private String senderName;
 }

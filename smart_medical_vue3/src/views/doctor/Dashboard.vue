@@ -81,13 +81,15 @@
 </template>
 
 <script setup lang="ts">
-import {ref,onMounted,computed} from 'vue'
+import {ref,onMounted,onBeforeUnmount,computed} from 'vue'
 import {doctorApi} from '@/api/doctor'
 import * as echarts from 'echarts'
 import { Calendar, CircleCheck, Timer, List, ChatDotRound, User, ArrowRight } from '@element-plus/icons-vue'
 
 const stats=ref({today:0,completed:0,pending:0})
 const trendChart = ref<HTMLElement | null>(null)
+let chartInstance: echarts.ECharts | null = null
+const handleResize = () => chartInstance?.resize()
 
 const today = computed(() => {
   return new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
@@ -95,7 +97,10 @@ const today = computed(() => {
 
 function initChart(data: number[]) {
   if(!trendChart.value) return
-  const chart = echarts.init(trendChart.value)
+  if(chartInstance) {
+    chartInstance.dispose()
+  }
+  chartInstance = echarts.init(trendChart.value)
   const option = {
     grid: { top: 20, right: 20, bottom: 24, left: 36 },
     tooltip: { trigger: 'axis' },
@@ -125,29 +130,32 @@ function initChart(data: number[]) {
       }
     }]
   }
-  chart.setOption(option)
-  window.addEventListener('resize', () => chart.resize())
+  chartInstance.setOption(option)
+  window.removeEventListener('resize', handleResize)
+  window.addEventListener('resize', handleResize)
 }
 
 onMounted(async()=>{
   try{
     const r=await doctorApi.getAppointments({page:1,size:1000})
-    console.log('[DoctorDashboard] appointments res:', r)
-    console.log('[DoctorDashboard] appointments data:', r.data)
-    const records=r.data.records
-    console.log('[DoctorDashboard] records:', records)
-    const todayStr = new Date().toISOString().slice(0,10)
+    const records=r.data.records || []
+    const now = new Date()
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
     stats.value.today=records.filter((r:any)=>r.appointmentDate===todayStr).length
     stats.value.completed=records.filter((r:any)=>r.status==='COMPLETED').length
     stats.value.pending=records.filter((r:any)=>r.status==='PAID').length
-    // 真实本周预约趋势
     const trendRes = await doctorApi.getAppointmentTrend()
-    console.log('[DoctorDashboard] trend data:', trendRes.data)
     initChart(trendRes.data || [0,0,0,0,0,0,0])
   }catch(e){
     console.error('[DoctorDashboard] load failed:', e)
     initChart([0,0,0,0,0,0,0])
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
+  chartInstance?.dispose()
+  chartInstance = null
 })
 </script>
 

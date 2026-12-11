@@ -1,6 +1,14 @@
-from pydantic import BaseModel
+from typing import Optional
+from pydantic import BaseModel, Field
 
-# --- 2. 数据模型 ---
+
+class DepartmentInfo(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+
 class ChatRequest(BaseModel):
     message: str
     thread_id: str
+    patient_id: Optional[int] = None
+    departments: list[DepartmentInfo] = Field(default_factory=list)

@@ -10,7 +10,7 @@ public interface ConsultationService {
 
     Page<Consultation> listByDoctor(Long doctorId, int page, int size);
 
-    Page<ChatMessage> getMessages(Long consultationId, int page, int size);
+    Page<ChatMessage> getMessages(Long consultationId, Long currentUserId, String currentRole, int page, int size);
 
     ChatMessage sendMessage(Long consultationId, Long senderId, String senderType, String content);
 
@@ -18,5 +18,5 @@ public interface ConsultationService {
 
     Consultation getById(Long id);
 
-    Consultation getOrCreateByAppointmentId(Long appointmentId);
+    Consultation getOrCreateByAppointmentId(Long appointmentId, Long currentUserId, String currentRole);
 }

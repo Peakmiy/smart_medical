@@ -67,11 +67,16 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { Monitor, Calendar, List, ChatDotRound, User, SwitchButton } from '@element-plus/icons-vue'
 
 const route = useRoute(), router = useRouter(), store = useUserStore()
+onMounted(() => {
+  store.refresh()
+  store.syncProfile('DOCTOR')
+})
 function logout() { store.logoutCurrent(); router.push('/doctor/login') }
 </script>
 

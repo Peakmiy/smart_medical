@@ -1,197 +1,364 @@
 <template>
-<div class="appointments-page sm-fade-up">
-  <div class="page-top">
-    <h1 class="page-title">我的预约</h1>
-    <p class="page-desc">查看和管理您的就诊预约</p>
-  </div>
-
-  <van-tabs v-model:active="tab" class="appoint-tabs" sticky offset-top="46" @change="onTabChange">
-    <van-tab title="全部"/>
-    <van-tab title="待支付"/>
-    <van-tab title="已支付"/>
-  </van-tabs>
-
-  <div v-if="list.length" class="appoint-list">
-    <div v-for="a in list" :key="a.id" class="sm-appointment-card">
-      <div class="header">
-        <span class="title">预约 #{{a.id}}</span>
-        <span class="sm-badge" :class="statusClass(a.status)">{{ statusText(a.status) }}</span>
+  <div class="appointments-page sm-fade-up">
+    <div class="sm-page-head">
+      <div>
+        <h1>我的预约</h1>
+        <p>管理您的门诊挂号记录，在线支付并进入医患问诊</p>
       </div>
-      <div class="meta">
-        <span><van-icon name="calendar-o" /> {{a.appointmentDate}} {{a.period}}</span>
-        <span>
-          <van-icon name="user-o" />
-          {{ shortDoctorName(a.doctorName) }}
-          <span v-if="a.departmentName" class="dept-tag">{{ a.departmentName }}</span>
-        </span>
-      </div>
-      <div class="actions">
-        <van-button v-if="a.status==='UNPAID'" size="small" type="primary" @click="doPay(a.id)">立即支付</van-button>
-        <van-button v-if="a.status==='UNPAID'" size="small" plain hairline type="danger" @click="doCancel(a.id)">取消</van-button>
-        <van-button v-if="a.status==='PAID'||a.status==='IN_PROGRESS'" size="small" type="primary" @click="$router.push('/patient/consultation/'+a.id)">咨询</van-button>
-        <van-button v-if="a.status==='COMPLETED'" size="small" plain type="primary" @click="$router.push('/patient/record/'+a.id)">查看病历</van-button>
+      <el-button type="primary" size="large" :icon="Plus" @click="router.push('/patient/departments')">
+        新增预约挂号
+      </el-button>
+    </div>
+
+    <div class="tabs-bar sm-surface-card">
+      <el-tabs v-model="activeTab" class="appoint-tabs" @tab-change="onTabChange">
+        <el-tab-pane label="全部预约" name="all" />
+        <el-tab-pane label="待支付" name="unpaid" />
+        <el-tab-pane label="已支付 / 就诊" name="paid" />
+      </el-tabs>
+    </div>
+
+    <div v-if="loading" class="skeleton-box">
+      <el-skeleton :rows="4" animated />
+    </div>
+
+    <div v-else-if="list.length" class="appoint-grid">
+      <div v-for="a in list" :key="a.id" class="appoint-card sm-surface-card">
+        <div class="card-top">
+          <div class="card-id">
+            <span class="id-label">预约单</span>
+            <strong>#{{ a.id }}</strong>
+          </div>
+          <span class="sm-badge" :class="statusClass(a.status)">
+            {{ statusText(a.status) }}
+          </span>
+        </div>
+
+        <div class="card-body">
+          <div class="doc-row">
+            <div class="doc-avatar">{{ (a.doctorName || '医').charAt(0) }}</div>
+            <div class="doc-info">
+              <div class="doc-name">
+                {{ formatDoctorName(a.doctorName) }}
+                <span v-if="a.departmentName" class="dept-chip">{{ a.departmentName }}</span>
+              </div>
+              <div class="time-row">
+                <el-icon><Calendar /></el-icon>
+                <span>{{ a.appointmentDate }}</span>
+                <span class="period-text">{{ formatPeriod(a.period) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-actions">
+          <el-button
+            v-if="a.status === 'UNPAID'"
+            plain
+            type="danger"
+            size="small"
+            @click="doCancel(a.id)"
+          >
+            取消预约
+          </el-button>
+          <el-button
+            v-if="a.status === 'UNPAID'"
+            type="primary"
+            size="small"
+            @click="doPay(a.id)"
+          >
+            立即支付
+          </el-button>
+          <el-button
+            v-if="a.status === 'PAID'"
+            size="small"
+            disabled
+          >
+            等待医生接诊
+          </el-button>
+          <el-button
+            v-if="a.status === 'IN_PROGRESS'"
+            type="primary"
+            size="small"
+            :icon="ChatDotRound"
+            @click="router.push('/patient/consultation/' + a.id)"
+          >
+            进入在线问诊
+          </el-button>
+          <el-button
+            v-if="a.status === 'COMPLETED'"
+            type="primary"
+            plain
+            size="small"
+            :icon="Document"
+            @click="router.push('/patient/record/' + a.id)"
+          >
+            查看病历与处方
+          </el-button>
+        </div>
       </div>
     </div>
-  </div>
-  <van-empty v-else description="暂无预约记录" image="search" class="empty-state"/>
 
-  <div class="pagination-wrap">
-    <el-pagination
-      v-model:current-page="currentPage"
-      v-model:page-size="pageSize"
-      :page-sizes="[3, 5, 10]"
-      :total="total"
-      small
-      layout="total, sizes, prev, pager, next, jumper"
-      @size-change="load"
-      @current-change="load"
-    />
+    <div v-else class="empty-box sm-surface-card">
+      <el-empty description="暂无符合条件的预约记录">
+        <el-button type="primary" @click="router.push('/patient/departments')">去预约挂号</el-button>
+      </el-empty>
+    </div>
+
+    <div v-if="total > 0" class="pagination-wrap">
+      <el-pagination
+        v-model:current-page="currentPage"
+        v-model:page-size="pageSize"
+        :page-sizes="[6, 12, 20]"
+        :total="total"
+        background
+        layout="total, sizes, prev, pager, next, jumper"
+        @size-change="load"
+        @current-change="load"
+      />
+    </div>
   </div>
-</div>
 </template>
 
 <script setup lang="ts">
-import {ref,watch,onMounted} from "vue";
-import {patientApi} from "@/api/patient";
-import {showToast} from "vant";
+import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Calendar, ChatDotRound, Document } from '@element-plus/icons-vue'
+import { showApiError } from '@/api'
+import { patientApi } from '@/api/patient'
 
-const tab=ref(0),list=ref([]);
-const currentPage=ref(1);
-const pageSize=ref(3);
-const total=ref(0);
-const loading=ref(false);
+const router = useRouter()
+const activeTab = ref('all')
+const list = ref<any[]>([])
+const currentPage = ref(1)
+const pageSize = ref(6)
+const total = ref(0)
+const loading = ref(false)
 
-function statusText(status: string){
-    const map: Record<string,string> = {
-        UNPAID: '待支付',
-        PAID: '已支付',
-        IN_PROGRESS: '就诊中',
-        COMPLETED: '已完成',
-        CANCELLED: '已取消'
+function statusText(status: string) {
+  const map: Record<string, string> = {
+    UNPAID: '待支付',
+    PAID: '已支付',
+    IN_PROGRESS: '就诊中',
+    COMPLETED: '已完成',
+    CANCELLED: '已取消'
+  }
+  return map[status] || status
+}
+
+function statusClass(status: string) {
+  if (status === 'UNPAID') return 'sm-badge-warning'
+  if (status === 'PAID' || status === 'IN_PROGRESS') return 'sm-badge-primary'
+  if (status === 'COMPLETED') return 'sm-badge-success'
+  return 'sm-badge-muted'
+}
+
+function formatDoctorName(name?: string | null) {
+  if (!name) return '接诊医生'
+  const trimmed = String(name).trim()
+  return trimmed.endsWith('医生') ? trimmed : `${trimmed} 医生`
+}
+
+function formatPeriod(period?: string) {
+  if (!period) return ''
+  const p = String(period).toUpperCase()
+  if (p === 'AM' || p === 'MORNING') return '上午'
+  if (p === 'PM' || p === 'AFTERNOON') return '下午'
+  return period
+}
+
+async function load() {
+  loading.value = true
+  try {
+    let s = ''
+    if (activeTab.value === 'unpaid') s = 'UNPAID'
+    else if (activeTab.value === 'paid') s = 'PAID,IN_PROGRESS,COMPLETED'
+    const r = await patientApi.getAppointments({
+      status: s,
+      page: currentPage.value,
+      size: pageSize.value
+    })
+    list.value = r.data?.records || []
+    total.value = r.data?.total || 0
+  } catch (e: any) {
+    showApiError(e, '预约列表加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function onTabChange() {
+  currentPage.value = 1
+  load()
+}
+
+async function doPay(id: number) {
+  try {
+    await patientApi.payAppointment(id)
+    ElMessage.success('支付成功，请等待医生确认接诊')
+    load()
+  } catch (e: any) {
+    showApiError(e, '支付失败')
+  }
+}
+
+async function doCancel(id: number) {
+  try {
+    await ElMessageBox.confirm('确定要取消该预约吗？取消后号源将释放。', '取消预约', {
+      confirmButtonText: '确认取消',
+      cancelButtonText: '暂不取消',
+      type: 'warning'
+    })
+    await patientApi.cancelAppointment(id)
+    ElMessage.success('预约已取消')
+    load()
+  } catch (e: any) {
+    if (e !== 'cancel' && e !== 'close') {
+      showApiError(e, '取消失败')
     }
-    return map[status] || status
+  }
 }
 
-function statusClass(status: string){
-    if(status==='UNPAID') return 'sm-badge-warning'
-    if(status==='PAID' || status==='IN_PROGRESS') return 'sm-badge-primary'
-    if(status==='COMPLETED') return 'sm-badge-success'
-    return 'sm-badge-danger'
-}
-
-function shortDoctorName(name: string | null | undefined){
-    if(!name) return '医生';
-    // 取第一个字符（中文姓氏），后接"医生"
-    const first = String(name).trim().charAt(0);
-    return first ? `${first}医生` : '医生';
-}
-
-async function load(){
-    loading.value = true;
-    try{
-        // "已支付" tab 需要包含 PAID、IN_PROGRESS、COMPLETED 三种状态
-        let s = "";
-        if(tab.value === 1) s = "UNPAID";
-        const r=await patientApi.getAppointments({
-            status: s,
-            page: currentPage.value,
-            size: pageSize.value
-        });
-        let records = r.data.records || [];
-        if(tab.value === 2) {
-            records = records.filter((a: any) =>
-                a.status !== 'UNPAID' && a.status !== 'CANCELLED'
-            );
-        }
-        list.value = records;
-        // 已支付 tab 仍使用全量分页记录数判断是否需要分页器
-        total.value = tab.value === 2 ? (r.data.total || records.length) : (r.data.total || 0);
-    } finally {
-        loading.value = false;
-    }
-}
-
-function onTabChange(){
-    currentPage.value = 1;
-    load();
-}
-
-async function doPay(id:number){
-    try{
-        await patientApi.payAppointment(id);
-        showToast("支付成功");
-        load()
-    }catch(e:any){
-        showToast(e.response?.data?.message||"支付失败")
-    }
-}
-async function doCancel(id:number){
-    try{
-        await patientApi.cancelAppointment(id);
-        showToast("已取消");
-        load()
-    }catch(e:any){
-        showToast(e.response?.data?.message||"取消失败")
-    }
-}
-onMounted(load);
-watch(tab,onTabChange)
+onMounted(load)
 </script>
 
 <style scoped>
-.appointments-page {
-  padding-bottom: 20px;
+.tabs-bar {
+  padding: 6px 22px 0;
+  margin-bottom: 20px;
 }
 
-.page-top {
-  margin-bottom: 16px;
+.appoint-tabs :deep(.el-tabs__header) {
+  margin-bottom: 0;
 }
 
-.page-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--sm-text);
-  margin-bottom: 4px;
+.skeleton-box,
+.empty-box {
+  background: #fff;
+  padding: 36px 24px;
+  border-radius: var(--sm-radius-lg);
 }
 
-.page-desc {
-  font-size: 13px;
-  color: var(--sm-text-muted);
+.appoint-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
 }
 
-.appoint-tabs {
-  margin-bottom: 12px;
+.appoint-card {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.appoint-list {
-  padding: 0 2px;
+.appoint-card:hover {
+  box-shadow: var(--sm-shadow);
+  border-color: rgba(10, 79, 92, 0.25);
 }
 
-.sm-appointment-card .meta span {
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--sm-border-light);
+}
+
+.card-id {
   display: flex;
   align-items: center;
   gap: 6px;
+  font-size: 14px;
+  color: var(--sm-text);
 }
 
-.dept-tag {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 1px 8px;
+.id-label {
   font-size: 12px;
-  background: rgba(10, 79, 92, 0.08);
-  color: var(--sm-primary);
-  border-radius: 10px;
+  color: var(--sm-text-muted);
 }
 
-.empty-state {
-  margin-top: 40px;
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.doc-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--sm-sky);
+  color: var(--sm-primary);
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.doc-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sm-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.dept-chip {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sm-sky);
+  color: var(--sm-primary);
+}
+
+.time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--sm-text-secondary);
+}
+
+.period-text {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border-light);
+  font-size: 12px;
+  color: var(--sm-primary);
+  font-weight: 500;
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sm-border-light);
 }
 
 .pagination-wrap {
   display: flex;
   justify-content: center;
-  margin-top: 18px;
-  padding: 12px 8px 20px;
-  overflow-x: auto;
+  margin-top: 28px;
+}
+
+@media (max-width: 820px) {
+  .appoint-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

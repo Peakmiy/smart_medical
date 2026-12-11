@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
-import com.example.smart_medical_system.config.JwtUtils;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.BatchScheduleRequest;
 import com.example.smart_medical_system.dto.DoctorLoginRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
@@ -17,13 +17,16 @@ import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.DoctorService;
+import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,7 +38,7 @@ public class DoctorServiceImpl implements DoctorService {
     private final ScheduleMapper scheduleMapper;
     private final AppointmentMapper appointmentMapper;
     private final PasswordEncoder passwordEncoder;
-    private final JwtUtils jwtUtils;
+    private final ScheduleCacheService scheduleCacheService;
 
     @Override
     public LoginResponse login(DoctorLoginRequest req) {
@@ -44,9 +47,9 @@ public class DoctorServiceImpl implements DoctorService {
         if (d == null || !passwordEncoder.matches(req.getPassword(), d.getPassword()))
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         if (d.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
-        String token = jwtUtils.generateToken(d.getId(), "DOCTOR");
-        String refresh = jwtUtils.generateRefreshToken(d.getId(), "DOCTOR");
-        return new LoginResponse(token, refresh, d.getId(), d.getName(), "DOCTOR");
+        String token = AuthContext.login(AuthContext.ROLE_DOCTOR, d.getId());
+        String displayName = (d.getName() != null && !d.getName().isBlank()) ? d.getName().trim() : d.getUsername();
+        return new LoginResponse(token, "", d.getId(), displayName, AuthContext.ROLE_DOCTOR);
     }
 
     @Override
@@ -56,6 +59,13 @@ public class DoctorServiceImpl implements DoctorService {
 
     @Override
     public void updateProfile(Long doctorId, Doctor update) {
+        if (update.getName() != null) {
+            String trimmedName = update.getName().trim();
+            if (trimmedName.isEmpty()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "医生姓名不能为空");
+            }
+            update.setName(trimmedName);
+        }
         update.setId(doctorId);
         update.setUsername(null);
         update.setPassword(null);
@@ -64,33 +74,81 @@ public class DoctorServiceImpl implements DoctorService {
 
     @Override
     public void changePassword(Long doctorId, PasswordChangeRequest req) {
+        if (req == null || req.getOldPassword() == null || req.getOldPassword().isBlank()
+                || req.getNewPassword() == null || req.getNewPassword().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请完整填写原密码和新密码");
+        }
+        String newPassword = req.getNewPassword().trim();
+        if (newPassword.length() < 6) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "新密码长度不能少于 6 位");
+        }
         Doctor d = doctorMapper.selectById(doctorId);
+        if (d == null) {
+            throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+        }
         if (!passwordEncoder.matches(req.getOldPassword(), d.getPassword()))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "原密码错误");
-        d.setPassword(passwordEncoder.encode(req.getNewPassword()));
+        if (passwordEncoder.matches(newPassword, d.getPassword())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "新密码不能与原密码相同");
+        }
+        d.setPassword(passwordEncoder.encode(newPassword));
         doctorMapper.updateById(d);
+        AuthContext.logoutAccount(AuthContext.ROLE_DOCTOR, doctorId);
     }
 
     @Override
+    @Transactional
     public Schedule addSchedule(Long doctorId, ScheduleRequest req) {
+        LocalDate date = parseScheduleDate(req.getScheduleDate(), "排班日期格式不正确");
+        if (date.isBefore(LocalDate.now())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "不能添加过去日期的排班");
+        }
+        validatePeriodAndCapacity(req.getPeriod(), req.getMaxPatients());
+        Long exists = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()
+                .eq(Schedule::getDoctorId, doctorId)
+                .eq(Schedule::getScheduleDate, date)
+                .eq(Schedule::getPeriod, req.getPeriod()));
+        if (exists != null && exists > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该日期时段已存在排班");
+        }
         Schedule s = new Schedule();
         s.setDoctorId(doctorId);
-        s.setScheduleDate(LocalDate.parse(req.getScheduleDate()));
+        s.setScheduleDate(date);
         s.setPeriod(req.getPeriod());
         s.setMaxPatients(req.getMaxPatients());
         s.setReservedCount(0);
         s.setStatus(1);
         scheduleMapper.insert(s);
+        scheduleCacheService.evict(doctorId, date);
         return s;
     }
 
     @Override
+    @Transactional
     public void batchSchedule(Long doctorId, BatchScheduleRequest req) {
-        LocalDate start = LocalDate.parse(req.getStartDate());
-        LocalDate end = LocalDate.parse(req.getEndDate());
+        LocalDate start = parseScheduleDate(req.getStartDate(), "开始日期格式不正确");
+        LocalDate end = parseScheduleDate(req.getEndDate(), "结束日期格式不正确");
+        if (end.isBefore(start)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "结束日期不能早于开始日期");
+        }
+        if (ChronoUnit.DAYS.between(start, end) > 90) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "批量排班日期跨度不能超过 90 天");
+        }
+        validatePeriodAndCapacity(req.getPeriod(), req.getMaxPatients());
+        List<LocalDate> insertedDates = new ArrayList<>();
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
-            if (req.getWeekDays() != null && !req.getWeekDays().contains(d.getDayOfWeek().getValue()))
+            if (d.isBefore(LocalDate.now())) continue;
+            if (req.getWeekDays() != null && !req.getWeekDays().isEmpty()
+                    && !req.getWeekDays().contains(d.getDayOfWeek().getValue())) {
                 continue;
+            }
+            Long exists = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()
+                    .eq(Schedule::getDoctorId, doctorId)
+                    .eq(Schedule::getScheduleDate, d)
+                    .eq(Schedule::getPeriod, req.getPeriod()));
+            if (exists != null && exists > 0) {
+                continue;
+            }
             Schedule s = new Schedule();
             s.setDoctorId(doctorId);
             s.setScheduleDate(d);
@@ -99,6 +157,28 @@ public class DoctorServiceImpl implements DoctorService {
             s.setReservedCount(0);
             s.setStatus(1);
             scheduleMapper.insert(s);
+            insertedDates.add(d);
+        }
+        scheduleCacheService.evictDatesForDoctor(doctorId, insertedDates);
+    }
+
+    private LocalDate parseScheduleDate(String raw, String errMsg) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, errMsg);
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, errMsg);
+        }
+    }
+
+    private void validatePeriodAndCapacity(String period, Integer maxPatients) {
+        if (!"AM".equals(period) && !"PM".equals(period)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "排班时段仅支持 AM 或 PM");
+        }
+        if (maxPatients == null || maxPatients <= 0 || maxPatients > 500) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "最大接诊人数需在 1~500 之间");
         }
     }
 

@@ -19,4 +19,6 @@ public class Consultation {
     private LocalDateTime endTime;
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
+    @TableField(exist = false)
+    private String patientName;
 }

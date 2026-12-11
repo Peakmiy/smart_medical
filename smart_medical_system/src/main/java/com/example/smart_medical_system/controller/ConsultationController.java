@@ -1,10 +1,10 @@
 package com.example.smart_medical_system.controller;
 
 import com.example.smart_medical_system.common.Result;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.ChatMessageRequest;
 import com.example.smart_medical_system.service.ConsultationService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -13,28 +13,29 @@ public class ConsultationController {
     private final ConsultationService consultationService;
 
     @GetMapping("/api/consultations")
-    public Result<?> listMine(Authentication auth,
-                               @RequestParam(defaultValue = "1") int page,
+    public Result<?> listMine(@RequestParam(defaultValue = "1") int page,
                                @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(consultationService.listByPatient((Long) auth.getPrincipal(), page, size));
+        return Result.ok(consultationService.listByPatient(AuthContext.getCurrentUserId(), page, size));
     }
 
     @GetMapping("/api/consultations/{id}/messages")
     public Result<?> getMessages(@PathVariable Long id,
                                   @RequestParam(defaultValue = "1") int page,
                                   @RequestParam(defaultValue = "50") int size) {
-        return Result.ok(consultationService.getMessages(id, page, size));
+        return Result.ok(consultationService.getMessages(
+                id, AuthContext.getCurrentUserId(), AuthContext.getCurrentRole(), page, size));
     }
 
     @PostMapping("/api/consultations/{id}/messages")
-    public Result<?> sendMessage(@PathVariable Long id, Authentication auth,
+    public Result<?> sendMessage(@PathVariable Long id,
                                   @RequestBody ChatMessageRequest req) {
-        String role = auth.getAuthorities().iterator().next().getAuthority().replace("ROLE_", "");
-        return Result.ok(consultationService.sendMessage(id, (Long) auth.getPrincipal(), role, req.getContent()));
+        return Result.ok(consultationService.sendMessage(
+                id, AuthContext.getCurrentUserId(), AuthContext.getCurrentRole(), req.getContent()));
     }
 
     @GetMapping("/api/consultations/by-appointment/{appointmentId}")
     public Result<?> getByAppointment(@PathVariable Long appointmentId) {
-        return Result.ok(consultationService.getOrCreateByAppointmentId(appointmentId));
+        return Result.ok(consultationService.getOrCreateByAppointmentId(
+                appointmentId, AuthContext.getCurrentUserId(), AuthContext.getCurrentRole()));
     }
 }

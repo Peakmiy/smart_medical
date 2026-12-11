@@ -1,11 +1,11 @@
 package com.example.smart_medical_system.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.LoginRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
-import com.example.smart_medical_system.dto.SendCodeRequest;
 import com.example.smart_medical_system.entity.Patient;
 
 public interface PatientService {
@@ -16,7 +16,7 @@ public interface PatientService {
 
     LoginResponse login(LoginRequest req);
 
-    LoginResponse loginByCode(SendCodeRequest req);
+    LoginResponse loginByCode(LoginByCodeRequest req);
 
     Patient getProfile(Long patientId);
 

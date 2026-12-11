@@ -5,7 +5,7 @@ import com.example.smart_medical_system.entity.MedicalRecord;
 
 public interface MedicalRecordService {
 
-    MedicalRecord getByAppointmentId(Long appointmentId);
+    MedicalRecord getByAppointmentId(Long appointmentId, Long currentUserId, String currentRole);
 
     MedicalRecord create(Long doctorId, MedicalRecordRequest req);
 

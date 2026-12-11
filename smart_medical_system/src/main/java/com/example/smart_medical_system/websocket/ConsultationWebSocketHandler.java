@@ -1,14 +1,21 @@
 package com.example.smart_medical_system.websocket;
 
 import com.example.smart_medical_system.entity.ChatMessage;
+import com.example.smart_medical_system.entity.Consultation;
+import com.example.smart_medical_system.entity.Doctor;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.ChatMessageMapper;
+import com.example.smart_medical_system.mapper.ConsultationMapper;
+import com.example.smart_medical_system.mapper.DoctorMapper;
+import com.example.smart_medical_system.mapper.PatientMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -18,8 +25,14 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 @Slf4j
 public class ConsultationWebSocketHandler extends TextWebSocketHandler {
+    private static final int SEND_TIME_LIMIT_MS = 5000;
+    private static final int BUFFER_SIZE_LIMIT_BYTES = 64 * 1024;
+
     private final ChatMessageMapper chatMessageMapper;
-    private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    private final ConsultationMapper consultationMapper;
+    private final PatientMapper patientMapper;
+    private final DoctorMapper doctorMapper;
+    private final ObjectMapper objectMapper;
     private static final Map<String, Map<String, WebSocketSession>> rooms = new ConcurrentHashMap<>();
 
     @Override
@@ -27,89 +40,134 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
         String consultationId = getConsultationId(session);
         Long userId = (Long) session.getAttributes().get("userId");
         String role = (String) session.getAttributes().get("role");
-        rooms.computeIfAbsent(consultationId, k -> new ConcurrentHashMap<>())
-                .put(session.getId(), session);
+        WebSocketSession safeSession = new ConcurrentWebSocketSessionDecorator(
+                session, SEND_TIME_LIMIT_MS, BUFFER_SIZE_LIMIT_BYTES);
+        Map<String, WebSocketSession> room = rooms.compute(consultationId, (k, existing) -> {
+            Map<String, WebSocketSession> target = existing != null ? existing : new ConcurrentHashMap<>();
+            target.put(session.getId(), safeSession);
+            return target;
+        });
         log.info("WebSocket connected | consultationId={} | sessionId={} | userId={} | role={} | roomSize={}",
-                consultationId, session.getId(), userId, role,
-                rooms.get(consultationId).size());
+                consultationId, session.getId(), userId, role, room.size());
     }
 
     @Override
-    protected void handleTextMessage(WebSocketSession session, TextMessage message) throws IOException {
+    protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         String payload = message.getPayload();
-        if ("ping".equals(payload)) {
-            session.sendMessage(new TextMessage("pong"));
-            return;
-        }
-        if ("pong".equals(payload)) {
-            return;
-        }
         String consultationId = getConsultationId(session);
+        Map<String, WebSocketSession> room = rooms.get(consultationId);
+        WebSocketSession safeSender = room != null ? room.get(session.getId()) : session;
+        if ("ping".equals(payload)) {
+            sendSafely(safeSender != null ? safeSender : session, new TextMessage("pong"));
+            return;
+        }
+        if ("pong".equals(payload) || payload == null || payload.isBlank()) {
+            return;
+        }
+
+        Long cid = (Long) session.getAttributes().get("consultationId");
+        if (cid == null) {
+            try {
+                cid = Long.parseLong(consultationId);
+            } catch (NumberFormatException e) {
+                return;
+            }
+        }
+        Consultation consultation = consultationMapper.selectById(cid);
+        if (consultation == null || !"IN_PROGRESS".equals(consultation.getStatus())) {
+            log.warn("Reject ws message for non-active consultation | consultationId={}", cid);
+            return;
+        }
+
         Long userId = (Long) session.getAttributes().get("userId");
         String role = (String) session.getAttributes().get("role");
 
         ChatMessage msg = new ChatMessage();
-        msg.setConsultationId(Long.parseLong(consultationId));
+        msg.setConsultationId(cid);
         msg.setSenderType(role);
         msg.setSenderId(userId);
-        msg.setContent(message.getPayload());
+        msg.setContent(payload.trim());
         msg.setSendTime(LocalDateTime.now());
         chatMessageMapper.insert(msg);
+        msg.setSenderName(resolveSenderName(role, userId));
 
-        // 广播完整的 JSON 消息给所有人（包括自己）
-        Map<String, WebSocketSession> room = rooms.get(consultationId);
-        if (room != null) {
-            String json = objectMapper.writeValueAsString(msg);
-            log.info("Broadcast ws message | consultationId={} | roomSize={} | msgId={} | sender={}",
-                    consultationId, room.size(), msg.getId(), userId);
-            TextMessage broadcast = new TextMessage(json);
-            for (WebSocketSession s : room.values()) {
-                if (s.isOpen()) {
-                    s.sendMessage(broadcast);
-                }
-            }
-        } else {
-            log.warn("Broadcast ws message but no room | consultationId={}", consultationId);
+        broadcastMessage(msg);
+    }
+
+    private String resolveSenderName(String role, Long userId) {
+        if (userId == null) return null;
+        if ("PATIENT".equals(role)) {
+            Patient p = patientMapper.selectById(userId);
+            return (p != null && p.getName() != null && !p.getName().isBlank()) ? p.getName().trim() : null;
         }
+        if ("DOCTOR".equals(role)) {
+            Doctor d = doctorMapper.selectById(userId);
+            return (d != null && d.getName() != null && !d.getName().isBlank()) ? d.getName().trim() : null;
+        }
+        return null;
     }
 
     public void broadcastMessage(ChatMessage msg) {
         String consultationId = String.valueOf(msg.getConsultationId());
         Map<String, WebSocketSession> room = rooms.get(consultationId);
-        if (room != null) {
-            try {
-                String json = objectMapper.writeValueAsString(msg);
-                log.info("Broadcast ws message (service) | consultationId={} | roomSize={} | msgId={}",
-                        consultationId, room.size(), msg.getId());
-                TextMessage broadcast = new TextMessage(json);
-                for (WebSocketSession s : room.values()) {
-                    if (s.isOpen()) {
-                        s.sendMessage(broadcast);
-                    }
-                }
-            } catch (IOException e) {
-                log.error("Broadcast ws message failed", e);
-            }
-        } else {
-            log.warn("Broadcast ws message (service) but no room | consultationId={}", consultationId);
+        if (room == null || room.isEmpty()) {
+            log.debug("Broadcast ws message but no active room | consultationId={}", consultationId);
+            return;
+        }
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(msg);
+        } catch (IOException e) {
+            log.error("Serialize ws message failed | msgId={}", msg.getId(), e);
+            return;
+        }
+        log.info("Broadcast ws message | consultationId={} | roomSize={} | msgId={}",
+                consultationId, room.size(), msg.getId());
+        TextMessage broadcast = new TextMessage(json);
+        for (WebSocketSession s : room.values()) {
+            sendSafely(s, broadcast);
         }
     }
 
     @Override
+    public void handleTransportError(WebSocketSession session, Throwable exception) {
+        log.warn("WebSocket transport error | sessionId={} | err={}", session.getId(), exception.getMessage());
+        removeSession(session);
+    }
+
+    @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        String consultationId = getConsultationId(session);
-        Map<String, WebSocketSession> room = rooms.get(consultationId);
-        if (room != null) {
-            room.remove(session.getId());
-            if (room.isEmpty()) rooms.remove(consultationId);
-        }
+        int remaining = removeSession(session);
         log.info("WebSocket closed | consultationId={} | sessionId={} | status={} | remaining={}",
-                consultationId, session.getId(), status,
-                room != null ? room.size() : 0);
+                getConsultationId(session), session.getId(), status, remaining);
+    }
+
+    private int removeSession(WebSocketSession session) {
+        String consultationId = getConsultationId(session);
+        final int[] remaining = {0};
+        rooms.computeIfPresent(consultationId, (k, room) -> {
+            room.remove(session.getId());
+            remaining[0] = room.size();
+            return room.isEmpty() ? null : room;
+        });
+        return remaining[0];
+    }
+
+    private void sendSafely(WebSocketSession session, TextMessage message) {
+        if (session == null || !session.isOpen()) return;
+        try {
+            session.sendMessage(message);
+        } catch (Exception e) {
+            log.warn("WebSocket send failed | sessionId={} | err={}", session.getId(), e.getMessage());
+        }
     }
 
     private String getConsultationId(WebSocketSession session) {
-        String path = session.getUri().getPath();
+        Object attr = session.getAttributes().get("consultationId");
+        if (attr != null) {
+            return String.valueOf(attr);
+        }
+        String path = session.getUri() != null ? session.getUri().getPath() : "";
         return path.substring(path.lastIndexOf('/') + 1);
     }
 }

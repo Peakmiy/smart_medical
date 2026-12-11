@@ -1,6 +1,28 @@
 import axios from 'axios'
+import { ElMessage } from 'element-plus'
 import router from '@/router'
 import { type Role, getAuth, clearAuth, getRoleByPath } from '@/utils/auth'
+
+let lastAuthNoticeAt = 0
+let lastForbiddenNoticeAt = 0
+
+const PUBLIC_AUTH_PATHS = new Set([
+  '/patient/login',
+  '/patient/login-by-code',
+  '/patient/register',
+  '/patient/send-code',
+  '/doctor/login',
+  '/admin/login'
+])
+
+export function isHandledApiError(err: any): boolean {
+  return Boolean(err?.isAuthError || err?.isHandled)
+}
+
+export function showApiError(err: any, fallback = '操作失败'): void {
+  if (isHandledApiError(err)) return
+  ElMessage.error(err?.response?.data?.message || fallback)
+}
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'
 export const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8080'
@@ -39,39 +61,16 @@ function getRoleForRequest(config: any): Role {
   const url = getRequestPath(config)
   if (url.startsWith('/doctor')) return 'DOCTOR'
   if (url.startsWith('/admin')) return 'ADMIN'
-  if (url.startsWith('/patient')) return 'PATIENT'
+  if (url.startsWith('/patient') || url.startsWith('/ai')) return 'PATIENT'
 
   // 共享接口（如 /consultations、/appointments）根据当前浏览器路径判断
   const path = typeof window !== 'undefined' ? window.location.pathname : ''
   return getRoleByPath(path)
 }
 
-/**
- * 判断请求是否为共享接口（不限制特定角色，任意登录用户可访问）。
- */
-function isSharedRequest(config: any): boolean {
-  const url = getRequestPath(config)
-  return !url.startsWith('/doctor') && !url.startsWith('/admin') && !url.startsWith('/patient')
-}
-
 api.interceptors.request.use(config => {
   const role = getRoleForRequest(config)
-  let token = getAuth(role).token
-
-  // 共享接口兜底：如果按路径判断的角色没有 token，尝试其他角色。
-  // 避免路径判断异常导致共享接口（如 /consultations/**）没带 token 而 403。
-  if (!token && isSharedRequest(config)) {
-    for (const r of ['PATIENT', 'DOCTOR', 'ADMIN'] as Role[]) {
-      if (r === role) continue
-      const t = getAuth(r).token
-      if (t) {
-        token = t
-        break
-      }
-    }
-  }
-
-  console.log(`[API] ${config.method?.toUpperCase()} ${config.url} | path=${getRequestPath(config)} | role=${role} | token=${token ? token.slice(0, 20) + '...' : 'none'}`)
+  const token = getAuth(role).token
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
@@ -99,14 +98,37 @@ api.interceptors.response.use(
   err => {
     const status = err.response?.status
     const reqUrl = err.config ? getRequestPath(err.config) : ''
+    const isPublicAuthRequest = PUBLIC_AUTH_PATHS.has(reqUrl)
     console.error(`[API] response error: ${status} | ${reqUrl}`)
-    if (status === 401 || status === 403) {
+    if (!isPublicAuthRequest && status === 401) {
       const path = typeof window !== 'undefined' ? window.location.pathname : router.currentRoute.value.path
-      const role = getRoleByPath(path)
+      const role = err.config ? getRoleForRequest(err.config) : getRoleByPath(path)
       clearAuth(role)
-      if (role === 'DOCTOR') router.push('/doctor/login')
-      else if (role === 'ADMIN') router.push('/admin/login')
-      else router.push('/patient/login')
+      err.isAuthError = true
+      err.isHandled = true
+      const now = Date.now()
+      if (now - lastAuthNoticeAt > 2000) {
+        lastAuthNoticeAt = now
+        const msg = err.response?.data?.message || '登录已过期，请重新登录'
+        ElMessage.warning(msg)
+      }
+      const targetLogin = role === 'DOCTOR'
+        ? '/doctor/login'
+        : role === 'ADMIN'
+          ? '/admin/login'
+          : '/patient/login'
+      if (router.currentRoute.value.path !== targetLogin) {
+        router.push(targetLogin)
+      }
+    } else if (!isPublicAuthRequest && status === 403) {
+      err.isAuthError = true
+      err.isHandled = true
+      const now = Date.now()
+      if (now - lastForbiddenNoticeAt > 2000) {
+        lastForbiddenNoticeAt = now
+        const msg = err.response?.data?.message || '无权限访问该资源'
+        ElMessage.error(msg)
+      }
     }
     return Promise.reject(err)
   }

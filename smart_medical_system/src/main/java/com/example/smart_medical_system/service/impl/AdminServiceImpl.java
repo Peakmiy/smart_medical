@@ -1,11 +1,14 @@
 package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
-import com.example.smart_medical_system.config.JwtUtils;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.AdminLoginRequest;
+import com.example.smart_medical_system.dto.AdminScheduleVO;
+import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.entity.Admin;
 import com.example.smart_medical_system.entity.Appointment;
@@ -13,15 +16,18 @@ import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AdminMapper;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.MedicineMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
+import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AdminService;
+import com.example.smart_medical_system.service.DepartmentCacheService;
+import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,10 +36,11 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-
-import static com.example.smart_medical_system.config.RedisContents.DEPARTMENT_ALL_KEY;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -44,12 +51,13 @@ public class AdminServiceImpl implements AdminService {
     private final PatientMapper patientMapper;
     private final MedicineMapper medicineMapper;
     private final AppointmentMapper appointmentMapper;
+    private final ScheduleMapper scheduleMapper;
     private final PasswordEncoder passwordEncoder;
-    private final JwtUtils jwtUtils;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final DepartmentCacheService departmentCacheService;
+    private final ScheduleCacheService scheduleCacheService;
 
     private void evictDepartmentCache() {
-        redisTemplate.delete(DEPARTMENT_ALL_KEY);
+        departmentCacheService.evict();
     }
 
     @Override
@@ -58,9 +66,8 @@ public class AdminServiceImpl implements AdminService {
                 new LambdaQueryWrapper<Admin>().eq(Admin::getUsername, req.getUsername()));
         if (a == null || !passwordEncoder.matches(req.getPassword(), a.getPassword()))
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
-        String token = jwtUtils.generateToken(a.getId(), "ADMIN");
-        String refresh = jwtUtils.generateRefreshToken(a.getId(), "ADMIN");
-        return new LoginResponse(token, refresh, a.getId(), a.getUsername(), "ADMIN");
+        String token = AuthContext.login(AuthContext.ROLE_ADMIN, a.getId());
+        return new LoginResponse(token, "", a.getId(), a.getUsername(), AuthContext.ROLE_ADMIN);
     }
 
     @Override
@@ -98,7 +105,14 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public Doctor addDoctor(Doctor doctor) {
-        doctor.setPassword(passwordEncoder.encode(doctor.getPassword()));
+        if (doctor.getPassword() == null || doctor.getPassword().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请设置初始登录密码");
+        }
+        String rawPassword = doctor.getPassword().trim();
+        if (rawPassword.length() < 6) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码长度不能少于 6 位");
+        }
+        doctor.setPassword(passwordEncoder.encode(rawPassword));
         doctor.setStatus(1);
         doctorMapper.insert(doctor);
         return doctor;
@@ -106,9 +120,26 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public void updateDoctor(Long id, Doctor doctor) {
+        Doctor existing = doctorMapper.selectById(id);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+        }
         doctor.setId(id);
-        doctor.setPassword(null);
+        boolean passwordChanged = false;
+        if (doctor.getPassword() != null && !doctor.getPassword().isBlank()) {
+            String rawPassword = doctor.getPassword().trim();
+            if (rawPassword.length() < 6) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "密码长度不能少于 6 位");
+            }
+            doctor.setPassword(passwordEncoder.encode(rawPassword));
+            passwordChanged = true;
+        } else {
+            doctor.setPassword(null);
+        }
         doctorMapper.updateById(doctor);
+        if (passwordChanged) {
+            AuthContext.logoutAccount(AuthContext.ROLE_DOCTOR, id);
+        }
     }
 
     @Override
@@ -116,6 +147,9 @@ public class AdminServiceImpl implements AdminService {
         Doctor d = doctorMapper.selectById(id);
         d.setStatus(d.getStatus() == 1 ? 0 : 1);
         doctorMapper.updateById(d);
+        if (d.getStatus() == 0) {
+            AuthContext.logoutAccount(AuthContext.ROLE_DOCTOR, id);
+        }
     }
 
     @Override
@@ -123,6 +157,9 @@ public class AdminServiceImpl implements AdminService {
         Patient p = patientMapper.selectById(id);
         p.setStatus(p.getStatus() == 1 ? 0 : 1);
         patientMapper.updateById(p);
+        if (p.getStatus() == 0) {
+            AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, id);
+        }
     }
 
     @Override
@@ -139,6 +176,147 @@ public class AdminServiceImpl implements AdminService {
         LambdaQueryWrapper<Medicine> qw = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isBlank()) qw.like(Medicine::getName, keyword);
         return medicineMapper.selectPage(new Page<>(page, size), qw);
+    }
+
+    @Override
+    public Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, int page, int size) {
+        LambdaQueryWrapper<Schedule> qw = new LambdaQueryWrapper<>();
+        if (doctorId != null) {
+            qw.eq(Schedule::getDoctorId, doctorId);
+        }
+        if (doctorName != null && !doctorName.isBlank()) {
+            String trimmedName = doctorName.trim();
+            List<Doctor> matchedDoctors = doctorMapper.selectList(
+                    new LambdaQueryWrapper<Doctor>().like(Doctor::getName, trimmedName));
+            if (matchedDoctors.isEmpty()) {
+                Page<AdminScheduleVO> emptyPage = new Page<>(page, size, 0);
+                emptyPage.setRecords(Collections.emptyList());
+                return emptyPage;
+            }
+            List<Long> matchedDoctorIds = matchedDoctors.stream()
+                    .map(Doctor::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+            qw.in(Schedule::getDoctorId, matchedDoctorIds);
+        }
+        if (scheduleDate != null) {
+            qw.eq(Schedule::getScheduleDate, scheduleDate);
+        }
+        qw.orderByAsc(Schedule::getScheduleDate)
+                .orderByAsc(Schedule::getPeriod)
+                .orderByAsc(Schedule::getId);
+
+        Page<Schedule> schedulePage = scheduleMapper.selectPage(new Page<>(page, size), qw);
+        List<Schedule> records = schedulePage.getRecords();
+        Page<AdminScheduleVO> voPage = new Page<>(schedulePage.getCurrent(), schedulePage.getSize(), schedulePage.getTotal());
+        if (records == null || records.isEmpty()) {
+            voPage.setRecords(Collections.emptyList());
+            return voPage;
+        }
+
+        List<Long> doctorIds = records.stream()
+                .map(Schedule::getDoctorId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<Long, Doctor> doctorMap = doctorIds.isEmpty()
+                ? Collections.emptyMap()
+                : doctorMapper.selectBatchIds(doctorIds).stream()
+                .collect(Collectors.toMap(Doctor::getId, d -> d, (a, b) -> a));
+
+        List<Long> deptIds = doctorMap.values().stream()
+                .map(Doctor::getDeptId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<Long, String> deptNameMap = deptIds.isEmpty()
+                ? Collections.emptyMap()
+                : departmentMapper.selectBatchIds(deptIds).stream()
+                .collect(Collectors.toMap(Department::getId, Department::getName, (a, b) -> a));
+
+        List<AdminScheduleVO> voRecords = records.stream().map(s -> {
+            Doctor doc = doctorMap.get(s.getDoctorId());
+            String docName = doc == null ? null : doc.getName();
+            String deptName = (doc == null || doc.getDeptId() == null) ? null : deptNameMap.get(doc.getDeptId());
+            return AdminScheduleVO.from(s, docName, deptName);
+        }).collect(Collectors.toList());
+        voPage.setRecords(voRecords);
+        return voPage;
+    }
+
+    @Override
+    @Transactional
+    public void deleteSchedule(Long id) {
+        Schedule schedule = scheduleMapper.selectById(id);
+        if (schedule == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "排班记录不存在");
+        }
+        if (hasActiveAppointments(schedule)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该排班存在有效预约记录，无法删除");
+        }
+        if (!detachCancelledAndDeleteSchedule(id)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该排班存在有效预约记录，无法删除");
+        }
+        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
+    }
+
+    @Override
+    @Transactional
+    public BatchDeleteScheduleResponse batchDeleteSchedules(List<Long> ids) {
+        if (ids == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择要删除的排班");
+        }
+        List<Long> uniqueIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        if (uniqueIds.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择要删除的排班");
+        }
+
+        int deletedCount = 0;
+        List<Long> skippedIds = new ArrayList<>();
+        List<Schedule> deletedSchedules = new ArrayList<>();
+        for (Long id : uniqueIds) {
+            Schedule schedule = scheduleMapper.selectById(id);
+            if (schedule == null) {
+                continue;
+            }
+            if (hasActiveAppointments(schedule)) {
+                skippedIds.add(id);
+                continue;
+            }
+            if (detachCancelledAndDeleteSchedule(id)) {
+                deletedCount++;
+                deletedSchedules.add(schedule);
+            } else {
+                skippedIds.add(id);
+            }
+        }
+        scheduleCacheService.evictBatch(deletedSchedules);
+        return new BatchDeleteScheduleResponse(deletedCount, skippedIds.size(), skippedIds);
+    }
+
+    private boolean hasActiveAppointments(Schedule schedule) {
+        if (schedule.getReservedCount() != null && schedule.getReservedCount() > 0) {
+            return true;
+        }
+        Long activeCount = appointmentMapper.selectCount(
+                new LambdaQueryWrapper<Appointment>()
+                        .eq(Appointment::getScheduleId, schedule.getId())
+                        .ne(Appointment::getStatus, "CANCELLED"));
+        return activeCount != null && activeCount > 0;
+    }
+
+    private boolean detachCancelledAndDeleteSchedule(Long scheduleId) {
+        appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                .eq(Appointment::getScheduleId, scheduleId)
+                .eq(Appointment::getStatus, "CANCELLED")
+                .set(Appointment::getScheduleId, null));
+        int deleted = scheduleMapper.delete(new LambdaQueryWrapper<Schedule>()
+                .eq(Schedule::getId, scheduleId)
+                .and(w -> w.eq(Schedule::getReservedCount, 0).or().isNull(Schedule::getReservedCount)));
+        return deleted > 0;
     }
 
     @Override

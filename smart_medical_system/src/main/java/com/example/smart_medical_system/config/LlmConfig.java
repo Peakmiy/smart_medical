@@ -34,5 +34,7 @@ public class LlmConfig {
     public static class Agent {
         private String baseUrl = "http://localhost:8001";
         private String chatPath = "/api/v1/chat/stream";
+        /** Python Agent 回调 Java 内部查询接口时携带的共享密钥（X-Internal-Token）。 */
+        private String internalToken = "smart-medical-internal-dev-token";
     }
 }

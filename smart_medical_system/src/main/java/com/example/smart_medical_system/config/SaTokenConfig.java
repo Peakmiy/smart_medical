@@ -1,0 +1,104 @@
+package com.example.smart_medical_system.config;
+
+import cn.dev33.satoken.interceptor.SaInterceptor;
+import cn.dev33.satoken.router.SaHttpMethod;
+import cn.dev33.satoken.router.SaRouter;
+import cn.dev33.satoken.stp.StpUtil;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+import java.util.Arrays;
+import java.util.List;
+
+@Configuration
+@RequiredArgsConstructor
+public class SaTokenConfig implements WebMvcConfigurer {
+
+    private final InternalAiAuthInterceptor internalAiAuthInterceptor;
+
+    /** 保留 BCryptPasswordEncoder，完全兼容数据库中已有的密码哈希 */
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    /** 最高优先级 CORS 过滤器，确保预检请求及 401/403 响应均携带跨域响应头 */
+    @Bean
+    public FilterRegistrationBean<CorsFilter> corsFilterRegistration() {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOriginPatterns(List.of("*"));
+        config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowedHeaders(List.of("*"));
+        config.setAllowCredentials(true);
+        config.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", config);
+
+        FilterRegistrationBean<CorsFilter> bean = new FilterRegistrationBean<>(new CorsFilter(source));
+        bean.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        return bean;
+    }
+
+    /** Sa-Token 路由级鉴权拦截器 + 内部 AI 工具接口鉴权拦截器 */
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(internalAiAuthInterceptor)
+                .addPathPatterns("/api/internal/ai/**");
+
+        registry.addInterceptor(new SaInterceptor(handle -> {
+                    SaRouter.match(SaHttpMethod.OPTIONS).stop();
+
+                    SaRouter.match("/api/admin/**")
+                            .check(r -> StpUtil.checkRole(AuthContext.ROLE_ADMIN))
+                            .stop();
+                    SaRouter.match("/api/doctor/**")
+                            .check(r -> StpUtil.checkRole(AuthContext.ROLE_DOCTOR))
+                            .stop();
+                    SaRouter.match("/api/patient/**")
+                            .check(r -> StpUtil.checkRole(AuthContext.ROLE_PATIENT))
+                            .stop();
+                    SaRouter.match("/api/ai/**")
+                            .check(r -> StpUtil.checkRole(AuthContext.ROLE_PATIENT))
+                            .stop();
+                    // 患者专属预约与问诊列表接口，防止跨角色 ID 碰撞越权
+                    SaRouter.match("/api/appointments", "/api/appointments/*/pay", "/api/appointments/*/cancel", "/api/consultations")
+                            .check(r -> StpUtil.checkRole(AuthContext.ROLE_PATIENT))
+                            .stop();
+                    SaRouter.match(
+                            "/api/appointments/**",
+                            "/api/consultations/**",
+                            "/api/medical-records/**",
+                            "/api/prescriptions/**"
+                    ).check(r -> StpUtil.checkRoleOr(AuthContext.ROLE_PATIENT, AuthContext.ROLE_DOCTOR))
+                            .stop();
+
+                    // 其余 /api/**（含 /api/auth/logout）只需已登录
+                    SaRouter.match("/api/**").check(r -> StpUtil.checkLogin());
+                }))
+                .addPathPatterns("/api/**")
+                .excludePathPatterns(
+                        "/api/patient/register",
+                        "/api/patient/login",
+                        "/api/patient/login-by-code",
+                        "/api/patient/send-code",
+                        "/api/doctor/login",
+                        "/api/admin/login",
+                        "/api/departments",
+                        "/api/departments/**",
+                        "/api/doctors/**",
+                        "/api/schedules/**",
+                        "/api/internal/ai/**"
+                );
+    }
+}

@@ -1,713 +1,1434 @@
 <template>
-<div class="triage-page">
-  <div class="triage-header">
-    <div class="ai-avatar sm-float">🤖</div>
-    <div class="ai-info">
-      <h1>AI 智能导诊</h1>
-      <p class="session-title">{{ sessionTitle }}</p>
-    </div>
-    <div class="header-actions">
-      <button class="header-btn primary" @click="createNewSession">
-        <span>新会话</span>
-      </button>
-      <button class="header-btn" @click="openSessions">
-        <span>历史</span>
-      </button>
-      <button class="header-btn danger" @click="onClearAllSessions">
-        <span>清空</span>
-      </button>
-    </div>
-  </div>
+  <div class="triage-workspace sm-fade-in">
+    <!-- 左侧常驻会话列表（桌面端） -->
+    <aside class="session-sidebar sm-surface-card">
+      <div class="sidebar-top">
+        <div class="sidebar-title">
+          <el-icon><ChatLineSquare /></el-icon>
+          <span>导诊会话</span>
+        </div>
+        <el-button type="primary" size="small" :icon="Plus" @click="createNewSession()">
+          新会话
+        </el-button>
+      </div>
 
-  <div class="msg-area" ref="msgBox">
-    <div v-for="(m,i) in messages" :key="i" class="msg-row" :class="m.role">
-      <div class="sm-ai-avatar" :class="m.role">
-        {{ m.role === 'user' ? '🙂' : '🤖' }}
-      </div>
-      <!-- 用户消息：纯文本气泡 -->
-      <div v-if="m.role==='user'" class="sm-ai-bubble user">
-        {{ m.content }}
-      </div>
-      <!-- AI 消息：结构化卡片 -->
-      <div v-else class="sm-ai-bubble assistant triage-card">
-        <template v-if="parsed(m.content).hasStructure">
-          <div v-if="parsed(m.content).analysis" class="tc-section tc-analysis">
-            <div class="tc-label">💬 症状分析</div>
-            <div class="tc-text" v-html="parsed(m.content).analysis"></div>
+      <div class="sidebar-list">
+        <div v-if="loadingSessions" class="sidebar-placeholder">
+          <el-skeleton :rows="4" animated />
+        </div>
+        <el-empty
+          v-else-if="!sessionsList.length"
+          description="暂无历史会话"
+          :image-size="64"
+        />
+        <div v-else class="session-items">
+          <div
+            v-for="s in sessionsList"
+            :key="s.id"
+            class="session-item"
+            :class="{ active: currentSession && currentSession.id === s.id }"
+            @click="enterSession(s)"
+          >
+            <div class="session-item-main">
+              <div class="session-item-title">{{ s.title || '新对话' }}</div>
+              <div class="session-item-meta">
+                <span>{{ formatTime(s.updateTime) || '刚刚' }}</span>
+                <span class="meta-dot">·</span>
+                <span>{{ s.messageCount || 0 }} 轮</span>
+              </div>
+            </div>
+            <el-button
+              class="session-del-btn"
+              text
+              circle
+              size="small"
+              type="danger"
+              title="删除会话"
+              @click.stop="onDeleteSession(s)"
+            >
+              <el-icon><Delete /></el-icon>
+            </el-button>
           </div>
-          <div v-if="parsed(m.content).department" class="tc-section tc-dept">
-            <div class="tc-label">🏥 推荐科室</div>
-            <div class="dept-card">
-              <span class="dept-name">{{ parsed(m.content).department }}</span>
-              <span v-if="parsed(m.content).subDept" class="dept-sub">({{ parsed(m.content).subDept }})</span>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <el-button
+          class="clear-all-btn"
+          text
+          type="danger"
+          :disabled="!sessionsList.length"
+          @click="onClearAllSessions"
+        >
+          <el-icon><Delete /></el-icon>
+          <span>清空全部会话</span>
+        </el-button>
+      </div>
+    </aside>
+
+    <!-- 右侧主对话区 -->
+    <section class="chat-panel sm-surface-card">
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <div class="ai-badge-avatar">
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 4.5V7" />
+              <circle cx="12" cy="3.5" r="1" />
+              <rect x="4" y="7" width="16" height="12" rx="4" />
+              <path d="M2 12v2" />
+              <path d="M22 12v2" />
+              <circle cx="9.2" cy="12.4" r="1" fill="currentColor" stroke="none" />
+              <circle cx="14.8" cy="12.4" r="1" fill="currentColor" stroke="none" />
+              <path d="M9.5 15.8h5" />
+            </svg>
+          </div>
+          <div class="chat-header-info">
+            <div class="chat-title-row">
+              <h1>AI 智能导诊助手</h1>
+              <span class="status-chip" :class="{ busy: streaming }">
+                <span class="status-dot"></span>
+                {{ streaming ? (streamStatus || '正在分析症状...') : '在线待命' }}
+              </span>
+            </div>
+            <p class="chat-session-sub">{{ sessionTitle }}</p>
+          </div>
+        </div>
+
+        <div class="chat-header-actions">
+          <el-button class="mobile-history-btn" plain size="small" @click="mobileHistoryVisible = true">
+            <el-icon><Clock /></el-icon>
+            <span>历史会话</span>
+          </el-button>
+          <el-button plain size="small" :icon="Plus" @click="createNewSession()">
+            新建导诊
+          </el-button>
+          <el-button type="primary" plain size="small" @click="router.push('/patient/departments')">
+            科室挂号
+          </el-button>
+        </div>
+      </header>
+
+      <!-- 消息滚动区 -->
+      <div class="msg-scroll" ref="msgBox">
+        <div class="msg-inner">
+          <div v-for="(m, i) in renderedMessages" :key="i" class="msg-row" :class="m.role">
+            <div class="msg-avatar" :class="m.role">
+              <template v-if="m.role === 'user'">我</template>
+              <svg
+                v-else
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4.5V7" />
+                <circle cx="12" cy="3.5" r="1" />
+                <rect x="4" y="7" width="16" height="12" rx="4" />
+                <path d="M2 12v2" />
+                <path d="M22 12v2" />
+                <circle cx="9.2" cy="12.4" r="1" fill="currentColor" stroke="none" />
+                <circle cx="14.8" cy="12.4" r="1" fill="currentColor" stroke="none" />
+                <path d="M9.5 15.8h5" />
+              </svg>
+            </div>
+
+            <div v-if="m.role === 'user'" class="bubble-user">
+              {{ m.content }}
+            </div>
+
+            <div v-else class="bubble-ai">
+              <template v-if="m.parsed.hasStructure">
+                <div v-if="m.parsed.analysis" class="tc-section">
+                  <div class="tc-label">症状分析</div>
+                  <div class="tc-text" v-html="m.parsed.analysis"></div>
+                </div>
+
+                <div
+                  v-if="m.parsed.departmentItems.length || m.parsed.departmentRaw"
+                  class="tc-section"
+                >
+                  <div class="tc-label">推荐就诊科室</div>
+                  <div
+                    v-if="m.parsed.departmentRaw"
+                    class="tc-text dept-raw-note"
+                    v-html="m.parsed.departmentRaw"
+                  ></div>
+                  <div v-if="m.parsed.departmentItems.length" class="dept-recommend-list">
+                    <div
+                      v-for="(item, idx) in m.parsed.departmentItems"
+                      :key="idx"
+                      class="dept-recommend-bar"
+                      :class="item.role"
+                    >
+                      <div class="dept-info-main">
+                        <div class="dept-info-head">
+                          <span class="dept-role-badge" :class="item.role">{{ item.label }}</span>
+                          <span v-if="item.rawName" class="dept-name">{{ item.rawName }}</span>
+                          <span
+                            v-if="item.rawName && !item.matchedDept"
+                            class="dept-ext-tag"
+                          >
+                            院外参考专科
+                          </span>
+                        </div>
+                        <p v-if="item.note" class="dept-note">{{ item.note }}</p>
+                      </div>
+                      <el-button
+                        v-if="item.matchedDept"
+                        type="primary"
+                        :plain="item.role !== 'primary'"
+                        size="small"
+                        @click="goToDept(item.matchedDept)"
+                      >
+                        {{ item.role === 'primary' ? '前往挂号' : '去该科挂号' }}
+                        <el-icon class="el-icon--right"><ArrowRight /></el-icon>
+                      </el-button>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-if="m.parsed.reason" class="tc-section">
+                  <div class="tc-label">推荐理由</div>
+                  <div class="tc-text" v-html="m.parsed.reason"></div>
+                </div>
+
+                <div v-if="m.parsed.treatment" class="tc-section">
+                  <div class="tc-label">治疗建议</div>
+                  <div class="tc-text" v-html="m.parsed.treatment"></div>
+                </div>
+
+                <div v-if="m.parsed.warning" class="tc-section">
+                  <div class="tc-label is-warning">
+                    <el-icon><Warning /></el-icon>
+                    <span>注意事项</span>
+                  </div>
+                  <div class="warning-box" v-html="m.parsed.warning"></div>
+                </div>
+
+                <div v-if="m.parsed.tips" class="tc-section">
+                  <div class="tc-label">生活调理</div>
+                  <div class="tc-text" v-html="m.parsed.tips"></div>
+                </div>
+
+                <div v-if="m.parsed.rest" class="tc-section">
+                  <div class="tc-text" v-html="m.parsed.rest"></div>
+                </div>
+              </template>
+              <div
+                v-else-if="streaming && i === renderedMessages.length - 1 && !m.plainHtml"
+                class="tc-section tc-thinking"
+              >
+                <span class="thinking-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </span>
+                <span>{{ streamStatus || '正在分析您的症状，请稍候...' }}</span>
+              </div>
+              <div v-else class="tc-section">
+                <div class="tc-text" v-html="m.plainHtml"></div>
+              </div>
+
+              <div
+                v-if="streaming && i === renderedMessages.length - 1 && streamStatus && (m.parsed.hasStructure || m.plainHtml)"
+                class="tc-section tc-thinking tc-tool-status"
+              >
+                <span class="thinking-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </span>
+                <span>{{ streamStatus }}</span>
+              </div>
+
+              <span
+                v-if="streaming && i === renderedMessages.length - 1 && (m.parsed.hasStructure || m.plainHtml)"
+                class="cursor"
+              >▍</span>
+              <div v-if="m.parsed.hasStructure" class="tc-disclaimer">
+                <el-icon class="tc-disclaimer-icon"><InfoFilled /></el-icon>
+                <span>以上内容由 AI 辅助生成，仅供参考，不替代执业医师面对面诊疗</span>
+              </div>
             </div>
           </div>
-          <div v-if="parsed(m.content).reason" class="tc-section tc-reason">
-            <div class="tc-label">📋 推荐理由</div>
-            <div class="tc-text" v-html="parsed(m.content).reason"></div>
-          </div>
-          <div v-if="parsed(m.content).treatment" class="tc-section tc-treatment">
-            <div class="tc-label">💊 治疗建议</div>
-            <div class="tc-text" v-html="parsed(m.content).treatment"></div>
-          </div>
-          <div v-if="parsed(m.content).warning" class="tc-section tc-warning">
-            <div class="tc-label">⚠️ 注意事项</div>
-            <div class="warning-box" v-html="parsed(m.content).warning"></div>
-          </div>
-          <div v-if="parsed(m.content).tips" class="tc-section tc-tips">
-            <div class="tc-label">🌿 生活调理</div>
-            <div class="tc-text" v-html="parsed(m.content).tips"></div>
-          </div>
-          <div v-if="parsed(m.content).rest" class="tc-section">
-            <div class="tc-text" v-html="parsed(m.content).rest"></div>
-          </div>
-        </template>
-        <div v-else class="tc-text" v-html="formatText(m.content)"></div>
 
-        <span v-if="streaming && m===messages[messages.length-1]" class="cursor">|</span>
-        <div class="tc-disclaimer">⚠️ 以上为 AI 辅助参考，不替代专业医生诊疗</div>
-      </div>
-    </div>
-  </div>
-
-  <div class="input-bar">
-    <van-field
-      v-model="input"
-      placeholder="请描述您的症状..."
-      :disabled="streaming"
-      class="triage-input"
-      clearable
-      @keyup.enter="ask"
-    />
-    <van-button type="primary" @click="ask" :loading="streaming" class="send-btn">
-      咨询
-    </van-button>
-  </div>
-
-  <!-- 会话列表弹窗 -->
-  <van-popup
-    v-model:show="sessionsVisible"
-    position="bottom"
-    round
-    :style="{ height: '70%' }"
-    class="history-popup"
-  >
-    <div class="history-header">
-      <span class="history-title">导诊会话</span>
-      <van-icon name="cross" class="history-close" @click="sessionsVisible = false" />
-    </div>
-    <div v-if="loadingSessions" class="history-empty">加载中...</div>
-    <div v-else-if="!sessionsList.length" class="history-empty">暂无会话，点击右上角"新会话"开始</div>
-    <div v-else class="history-list">
-      <div
-        v-for="s in sessionsList"
-        :key="s.id"
-        class="history-item"
-        :class="{ active: currentSession && currentSession.id === s.id }"
-        @click="enterSession(s)"
-      >
-        <div class="history-time">{{ formatTime(s.updateTime) }} · {{ s.messageCount || 0 }} 条问答</div>
-        <div class="history-symptoms">
-          <span class="history-label">主题：</span>{{ s.title || '新对话' }}
+          <!-- 初始空白对话快捷症状提问 -->
+          <div v-if="messages.length <= 1 && !streaming" class="quick-prompts">
+            <div class="quick-prompts-title">常见症状快速描述（点击直接提问）</div>
+            <div class="quick-prompts-grid">
+              <button
+                v-for="(prompt, idx) in quickPrompts"
+                :key="idx"
+                type="button"
+                class="prompt-chip"
+                @click="useQuickPrompt(prompt)"
+              >
+                <span>{{ prompt }}</span>
+                <el-icon><ArrowRight /></el-icon>
+              </button>
+            </div>
+          </div>
         </div>
-        <button class="session-delete" @click.stop="onDeleteSession(s)">删除</button>
       </div>
-    </div>
-  </van-popup>
-</div>
+
+      <!-- 底部输入区 -->
+      <footer class="composer-bar">
+        <div class="composer-inner">
+          <el-input
+            v-model="input"
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 4 }"
+            resize="none"
+            :disabled="streaming"
+            placeholder="请详细描述您的不适部位、持续时间、伴随症状（Enter 发送，Shift + Enter 换行）..."
+            class="composer-input"
+            @keydown.enter.exact.prevent="ask"
+          />
+          <el-button
+            type="primary"
+            class="composer-send"
+            :loading="streaming"
+            :disabled="!input.trim() && !streaming"
+            @click="ask"
+          >
+            <el-icon v-if="!streaming"><Promotion /></el-icon>
+            <span>{{ streaming ? '分析中' : '发送咨询' }}</span>
+          </el-button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- 窄屏历史会话抽屉 -->
+    <el-drawer v-model="mobileHistoryVisible" title="导诊历史会话" direction="ltr" size="300px" append-to-body>
+      <div class="drawer-session-wrap">
+        <el-button type="primary" style="width: 100%; margin-bottom: 14px" :icon="Plus" @click="createNewSession(); mobileHistoryVisible = false">
+          新建导诊会话
+        </el-button>
+        <div v-if="sessionsList.length" class="session-items">
+          <div
+            v-for="s in sessionsList"
+            :key="s.id"
+            class="session-item"
+            :class="{ active: currentSession && currentSession.id === s.id }"
+            @click="enterSession(s); mobileHistoryVisible = false"
+          >
+            <div class="session-item-main">
+              <div class="session-item-title">{{ s.title || '新对话' }}</div>
+              <div class="session-item-meta">
+                <span>{{ formatTime(s.updateTime) || '刚刚' }}</span>
+                <span class="meta-dot">·</span>
+                <span>{{ s.messageCount || 0 }} 轮</span>
+              </div>
+            </div>
+            <el-button
+              class="session-del-btn"
+              text
+              circle
+              size="small"
+              type="danger"
+              @click.stop="onDeleteSession(s)"
+            >
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </div>
+        </div>
+        <el-empty v-else description="暂无历史会话" :image-size="60" />
+      </div>
+    </el-drawer>
+  </div>
 </template>
 
 <script setup>
-import { ref, reactive, nextTick, onMounted } from "vue";
-import { showToast, showConfirmDialog } from "vant";
-import { API_BASE_URL } from "@/api";
-import { patientApi } from "@/api/patient";
-import { getAuthByPath } from "@/utils/auth";
+import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Delete, ChatLineSquare, ArrowRight, Promotion, Clock, Warning, InfoFilled } from '@element-plus/icons-vue'
+import { API_BASE_URL } from '@/api'
+import { patientApi } from '@/api/patient'
+import { getAuthByPath, clearAuthByPath } from '@/utils/auth'
+import { parseTriage, renderMarkdown, decodeSseDataLine } from '@/utils/triageParser'
 
-const WELCOME = "你好！我是AI导诊助手。请告诉我你的症状或不适，我会帮你分析并推荐合适的就诊科室。";
+const router = useRouter()
 
-// 会话状态：每个会话独立保留上下文
-const currentSession = ref(null);  // {id, threadId, title, ...}
-const messages = ref([]);
-const sessionTitle = ref("点击「新会话」开始一次导诊");
+const WELCOME = '你好！我是 AI 智能导诊助手。请告诉我你的主要不适症状、持续时间或伴随表现，我会为你进行初步分析并推荐合适的就诊科室。'
 
-// 会话列表
-const sessionsVisible = ref(false);
-const sessionsList = ref([]);
-const loadingSessions = ref(false);
+const quickPrompts = [
+  '持续干咳两天，伴随轻微低烧和喉咙痛，应该挂什么科？',
+  '最近一周饭后经常胃胀、反酸，偶尔上腹部隐痛',
+  '连续几天失眠多梦，白天头晕乏力、注意力不集中',
+  '上下楼梯时右膝关节酸痛，久坐起身时有轻微弹响',
+  '手臂和后背突然起红色丘疹，感觉比较痒',
+  '最近眼睛干涩发红，看电脑时间久了视物模糊'
+]
 
-const input = ref("");
-const msgBox = ref(null);
-const streaming = ref(false);
+const currentSession = ref(null)
+const messages = ref([])
+let activeAbortController = null
+let abortedByTimeout = false
 
-const _parseCache = reactive({});
-
-function parsed(raw) {
-  if (_parseCache[raw]) return _parseCache[raw];
-  const r = parseTriage(raw);
-  _parseCache[raw] = r;
-  return r;
+function abortActiveStream() {
+  if (activeAbortController) {
+    abortedByTimeout = false
+    activeAbortController.abort()
+    activeAbortController = null
+  }
+  streamStatus.value = ''
 }
 
-function parseTriage(raw) {
-  const result = {
-    hasStructure: false,
-    analysis: "", department: "", subDept: "",
-    reason: "", treatment: "", warning: "", tips: "", rest: ""
-  };
-  if (!raw || !raw.trim()) return result;
-  let text = cleanMarkdown(raw);
-  text = preprocessInlineMarkers(text);
-  const parts = splitBySections(text);
-  for (const part of parts) {
-    const cls = classifySection(part);
-    if (!cls.content.trim()) continue;
-    switch (cls.type) {
-      case "analysis":
-        result.analysis = formatText(cls.content); result.hasStructure = true; break;
-      case "department": {
-        const { name, sub } = extractDept(cls.content);
-        result.department = name; result.subDept = sub; result.hasStructure = true; break;
-      }
-      case "reason":
-        result.reason = formatText(cls.content); result.hasStructure = true; break;
-      case "treatment":
-        result.treatment = formatText(cls.content); result.hasStructure = true; break;
-      case "warning":
-        result.warning = formatText(cls.content); result.hasStructure = true; break;
-      case "tips":
-        result.tips = formatText(cls.content); result.hasStructure = true; break;
-      default:
-        result.rest += (result.rest ? "<br><br>" : "") + formatText(cls.content);
-        if (cls.content.length > 10) result.hasStructure = true;
+onBeforeUnmount(() => {
+  abortActiveStream()
+})
+const sessionTitle = ref('点击左侧「新会话」开始一次导诊')
+
+const sessionsList = ref([])
+const loadingSessions = ref(false)
+const mobileHistoryVisible = ref(false)
+
+const departments = ref([])
+const input = ref('')
+const msgBox = ref(null)
+const streaming = ref(false)
+const streamStatus = ref('')
+
+const EMPTY_PARSED = {
+  hasStructure: false,
+  analysis: '',
+  departmentItems: [],
+  departmentRaw: '',
+  reason: '',
+  treatment: '',
+  warning: '',
+  tips: '',
+  rest: ''
+}
+
+const renderedMessages = computed(() => {
+  const list = messages.value
+  const depts = departments.value
+  const isBusy = streaming.value
+  return list.map((m, idx) => {
+    if (m.role !== 'assistant') {
+      return { ...m, parsed: EMPTY_PARSED, plainHtml: '' }
     }
-  }
-  return result;
-}
-
-function cleanMarkdown(text) {
-  return text
-    .replace(/\r\n/g, "\n").replace(/\*\*/g, "").replace(/[*_~`]/g, "")
-    .replace(/#{1,6}\s*/g, "").replace(/[—–-]\s*#{0,6}\s*/g, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/^(重要提醒|免责声明|温馨提示|以上)?[:：]\s*/gm, "")
-    .replace(/(?:重要提醒|温馨提示|免责声明|以上)[：:].*$/gm, "")
-    .replace(/(?:以上为|⚠️).*替代.*医生.*$/gm, "")
-    .replace(/\n{3,}/g, "\n\n").trim();
-}
-
-function preprocessInlineMarkers(text) {
-  const emojiTags = ["🏥","✅","📋","💊","📝","⚠️","🌿","⭐","❗","🔴","🟡","🟢","💡","📌"];
-  const cnLabels = "症状分析|症状组合分析|推荐就诊科室|推荐科室|建议就诊科室|推荐理由|推荐原因|治疗方案|治疗建议|规范治疗|注意事项|重要提醒|禁忌|慎用|生活调理|生活建议|用药须知|日常护理|预防措施|预防建议";
-  const sectionRegex = new RegExp(
-    `(\\S)\\s*(?:(${emojiTags.join("|")})\\s*)?(${cnLabels})\\s*[:：]?\\s*`, "g");
-  text = text.replace(sectionRegex, (m, before, emoji, title) => {
-    const prefix = emoji ? `${emoji} ${title}` : title;
-    return `${before}\n${prefix}：`;
-  });
-  text = text.replace(/(\d+[、.．)\s][^\n]*?)\s+(?=\d+[、.．)\s])/g, "$1\n");
-  return text.replace(/\n{3,}/g, "\n\n").trim();
-}
-
-function splitBySections(text) {
-  const sectionKeys = [
-    "🏥 症状组合分析","🏥 症状分析","💬 症状分析",
-    "✅ 推荐就诊科室","✅ 推荐科室","🏥 推荐科室","建议就诊科室",
-    "📋 推荐理由","📋 推荐原因","推荐理由","推荐原因",
-    "💊 治疗方案","💊 治疗建议","治疗方案","治疗建议","规范治疗",
-    "📝 注意事项","⚠️ 注意事项","⚠️ 重要提醒","注意事项","重要提醒","禁忌","慎用",
-    "🌿 生活调理","🌿 生活建议","🌿 用药须知","🌿 日常护理","生活调理","生活建议","用药须知","日常护理","预防措施","预防建议"
-  ];
-  const escaped = sectionKeys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const regex = new RegExp(`(?=(?:^|\n)\\s*(?:${escaped.join("|")})[：:.\\s]*\\n?)`, "g");
-  return text.split(regex).map(s => s.trim()).filter(Boolean);
-}
-
-function classifySection(text) {
-  const lines = text.split("\n");
-  const first = lines[0].trim();
-  const content = lines.slice(1).join("\n").trim() || first;
-  const rules = [
-    { type: "analysis",   re: /^(🏥|💬)?\s*症状(组合)?分析|病情分析/ },
-    { type: "department", re: /^(✅|🏥)?\s*推荐(就诊)?科室|建议就诊科室/ },
-    { type: "reason",     re: /^(📋)?\s*推荐理由|推荐原因/ },
-    { type: "treatment",  re: /^(💊)?\s*治疗方案|治疗建议|规范治疗/ },
-    { type: "warning",    re: /^(📝|⚠️)?\s*注意事项|重要提醒|禁忌|慎用/ },
-    { type: "tips",       re: /^(🌿)?\s*生活调理|生活建议|用药须知|日常护理|预防措施|预防建议/ }
-  ];
-  for (const rule of rules) {
-    if (rule.re.test(first)) return { type: rule.type, content };
-  }
-  return { type: "rest", content: text };
-}
-
-function extractDept(text) {
-  const cleaned = text
-    .replace(/^(✅|🏥)?\s*推荐(就诊)?科室[:：]?\s*/g, "")
-    .replace(/^(📋)?\s*推荐理由[:：]?.*/g, "")
-    .replace(/建议就诊科室[:：]?\s*/g, "").trim();
-  const primaryMatch = cleaned.match(/首选[:：]?\s*([^（\n,，]+)/);
-  const secondaryMatch = cleaned.match(/次选[:：]?\s*([^\n]+)/);
-  let name = ""; let sub = "";
-  if (primaryMatch) {
-    name = primaryMatch[1].trim();
-    if (secondaryMatch) sub = "次选：" + secondaryMatch[1].trim();
-  } else {
-    const firstLine = cleaned.split("\n")[0].trim();
-    name = firstLine.length > 30 ? firstLine.slice(0, 30) : firstLine;
-  }
-  name = name.replace(/[🏥✅📋💊📝⚠️🌿⭐❗🔴🟡🟢💡📌]/g, "").trim();
-  return { name, sub };
-}
-
-function formatText(text) {
-  if (!text) return "";
-  let t = escapeHtml(text);
-  t = formatLists(t);
-  t = t.replace(/\n{2,}/g, "</p><p>").replace(/\n/g, "<br>");
-  return wrapTag(t, "p");
-}
-
-function formatLists(text) {
-  const lines = text.split("\n");
-  const out = [];
-  let inList = null;
-  for (const line of lines) {
-    const num = line.match(/^(\d+)[、.．)\s]+(.+)$/);
-    const bullet = line.match(/^[-*]\s+(.+)$/);
-    if (num) {
-      if (inList !== "ol") { if (inList) out.push(`</${inList}>`); out.push("<ol>"); inList = "ol"; }
-      out.push(`<li>${num[2].trim()}</li>`);
-    } else if (bullet) {
-      if (inList !== "ul") { if (inList) out.push(`</${inList}>`); out.push("<ul>"); inList = "ul"; }
-      out.push(`<li>${bullet[1].trim()}</li>`);
-    } else {
-      if (inList) { out.push(`</${inList}>`); inList = null; }
-      out.push(line);
+    const isLastStreaming = isBusy && idx === list.length - 1
+    const isPendingInitialHeading =
+      isLastStreaming && /^\s*#{1,6}\s*[^\n]{0,16}$/.test(m.content || '')
+    const p = parseTriage(m.content, depts, isLastStreaming)
+    return {
+      ...m,
+      parsed: p,
+      plainHtml: p.hasStructure || isPendingInitialHeading ? '' : renderMarkdown(m.content)
     }
-  }
-  if (inList) out.push(`</${inList}>`);
-  return out.join("\n");
-}
-
-function escapeHtml(text) {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function wrapTag(text, tag) {
-  const t = text.trim();
-  if (!t) return "";
-  return `<${tag}>${t}</${tag}>`;
-}
+  })
+})
 
 function scrollBottom() {
   nextTick(() => {
-    if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight;
-  });
+    if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight
+  })
+}
+
+function goToDept(dept) {
+  if (dept && dept.id != null) {
+    router.push('/patient/doctors/' + dept.id)
+    return
+  }
+  router.push('/patient/departments')
+}
+
+function useQuickPrompt(prompt) {
+  input.value = prompt
+  ask()
 }
 
 // ---------- 会话管理 ----------
 
-/** 进入页面：加载最近一个会话；如果没有则创建新会话 */
+function isAuthError(e) {
+  const status = e?.response?.status
+  return Boolean(e?.isAuthError || status === 401 || status === 403)
+}
+
 onMounted(async () => {
+  patientApi.getDepartments().then(res => {
+    departments.value = unwrapList(res)
+  }).catch(() => {})
+
   try {
-    const list = await fetchSessions();
+    const list = await fetchSessions()
+    if (list === null) return
     if (list.length > 0) {
-      await enterSession(list[0]);
+      await enterSession(list[0])
     } else {
-      await createNewSession({ silent: true });
+      await createNewSession({ silent: true })
     }
   } catch (e) {
-    showToast(e.message || "初始化失败");
+    if (!isAuthError(e)) {
+      ElMessage.error(e.message || '初始化失败')
+    }
   }
-});
+})
 
-/** 创建新会话（默认会切换到该会话） */
 async function createNewSession(opts = {}) {
+  abortActiveStream()
   try {
-    const res = await patientApi.createAiSession();
-    // res 可能是 response 对象或 session 直接返回，兼容处理
-    const session = res && res.id ? res : (res && res.data ? res.data : null);
-    if (!session) throw new Error("创建会话失败");
-    if (!opts.silent) showToast("已新建会话");
-    currentSession.value = session;
-    sessionTitle.value = session.title || "新对话";
-    messages.value = [{ role: "assistant", content: WELCOME }];
-    // 刷新列表（如果弹窗打开的话）
-    if (sessionsVisible.value) await fetchSessions();
+    const res = await patientApi.createAiSession()
+    const session = res && res.id ? res : (res && res.data ? res.data : null)
+    if (!session) throw new Error('创建会话失败')
+    if (!opts.silent) ElMessage.success('已新建导诊会话')
+    currentSession.value = session
+    sessionTitle.value = session.title || '新对话'
+    messages.value = [{ role: 'assistant', content: WELCOME }]
+    await fetchSessions()
   } catch (e) {
-    showToast(e.message || "创建会话失败");
+    if (!isAuthError(e)) {
+      ElMessage.error(e.message || '创建会话失败')
+    }
   }
 }
 
-/** 打开会话列表 */
-async function openSessions() {
-  sessionsVisible.value = true;
-  await fetchSessions();
-}
-
-/** 拉取会话列表 */
 async function fetchSessions() {
-  loadingSessions.value = true;
+  loadingSessions.value = true
   try {
-    const res = await patientApi.listAiSessions();
-    sessionsList.value = unwrapList(res);
-    return sessionsList.value;
+    const res = await patientApi.listAiSessions()
+    sessionsList.value = unwrapList(res)
+    return sessionsList.value
   } catch (e) {
-    showToast(e.message || "加载会话失败");
-    return [];
+    if (!isAuthError(e)) {
+      ElMessage.error(e.message || '加载会话列表失败')
+    }
+    return null
   } finally {
-    loadingSessions.value = false;
+    loadingSessions.value = false
   }
 }
 
-/** 进入某个会话：拉取详情，渲染到聊天区 */
 async function enterSession(session) {
-  sessionsVisible.value = false;
-  if (currentSession.value && currentSession.value.id === session.id) {
-    // 已经在该会话里，刷新一下
-  }
+  abortActiveStream()
   try {
-    const res = await patientApi.getAiSession(session.id);
-    const detail = res && res.session ? res : (res && res.data ? res.data : null);
+    const res = await patientApi.getAiSession(session.id)
+    const detail = res && res.session ? res : (res && res.data ? res.data : null)
     if (!detail || !detail.session) {
-      showToast("加载会话失败");
-      return;
+      ElMessage.error('加载会话失败')
+      return
     }
-    currentSession.value = detail.session;
-    sessionTitle.value = detail.session.title || "新对话";
-    // 渲染消息
+    currentSession.value = detail.session
+    sessionTitle.value = detail.session.title || '新对话'
     const msgs = (detail.messages || []).map(m => ([
-      { role: "user", content: m.symptomsInput },
-      { role: "assistant", content: m.aiResponse }
-    ])).flat().filter(x => x.content);
-    messages.value = msgs.length ? msgs : [{ role: "assistant", content: WELCOME }];
-    scrollBottom();
+      { role: 'user', content: m.symptomsInput },
+      { role: 'assistant', content: m.aiResponse }
+    ])).flat().filter(x => x.content)
+    messages.value = msgs.length ? msgs : [{ role: 'assistant', content: WELCOME }]
+    scrollBottom()
   } catch (e) {
-    showToast(e.message || "加载会话失败");
+    if (!isAuthError(e)) {
+      ElMessage.error(e.message || '加载会话失败')
+    }
   }
 }
 
-/** 删除单个会话 */
 async function onDeleteSession(session) {
-  showConfirmDialog({
-    title: "删除会话",
-    message: `确定删除「${session.title || '新对话'}」吗？该会话的所有消息也会一并删除。`
-  }).then(async () => {
-    try {
-      await patientApi.deleteAiSession(session.id);
-      sessionsList.value = sessionsList.value.filter(s => s.id !== session.id);
-      if (currentSession.value && currentSession.value.id === session.id) {
-        // 删除当前会话：切换到第一个或新建
-        if (sessionsList.value.length) {
-          await enterSession(sessionsList.value[0]);
-        } else {
-          await createNewSession({ silent: true });
-        }
-      }
-      showToast("已删除");
-    } catch (e) {
-      showToast(e.message || "删除失败");
+  try {
+    await ElMessageBox.confirm(
+      `确定删除「${session.title || '新对话'}」吗？该会话的所有消息将一并删除。`,
+      '删除会话',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' }
+    )
+    if (currentSession.value && currentSession.value.id === session.id) {
+      abortActiveStream()
     }
-  }).catch(() => {});
+    await patientApi.deleteAiSession(session.id)
+    sessionsList.value = sessionsList.value.filter(s => s.id !== session.id)
+    if (currentSession.value && currentSession.value.id === session.id) {
+      if (sessionsList.value.length) {
+        await enterSession(sessionsList.value[0])
+      } else {
+        await createNewSession({ silent: true })
+      }
+    }
+    ElMessage.success('会话已删除')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close' && !isAuthError(e)) {
+      ElMessage.error(e?.message || '删除失败')
+    }
+  }
 }
 
-/** 清空所有会话 */
 async function onClearAllSessions() {
   if (!sessionsList.value.length) {
-    showToast("没有可清空的会话");
-    return;
+    ElMessage.info('没有可清空的会话')
+    return
   }
-  showConfirmDialog({
-    title: "清空所有会话",
-    message: `确定清空全部 ${sessionsList.value.length} 个会话吗？此操作不可恢复。`
-  }).then(async () => {
-    try {
-      await patientApi.clearAiSessions();
-      sessionsList.value = [];
-      await createNewSession({ silent: true });
-      showToast("已清空");
-    } catch (e) {
-      showToast(e.message || "清空失败");
+  try {
+    await ElMessageBox.confirm(
+      `确定清空全部 ${sessionsList.value.length} 个会话吗？此操作不可恢复。`,
+      '清空所有会话',
+      { confirmButtonText: '确认清空', cancelButtonText: '取消', type: 'warning' }
+    )
+    abortActiveStream()
+    await patientApi.clearAiSessions()
+    sessionsList.value = []
+    await createNewSession({ silent: true })
+    ElMessage.success('已清空全部会话')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close' && !isAuthError(e)) {
+      ElMessage.error(e?.message || '清空失败')
     }
-  }).catch(() => {});
+  }
 }
 
-/** 把 axios 返回的多种形态统一成数组 */
 function unwrapList(res) {
-  if (Array.isArray(res)) return res;
-  if (Array.isArray(res?.data)) return res.data;
-  if (Array.isArray(res?.data?.data)) return res.data.data;
-  return [];
+  if (Array.isArray(res)) return res
+  if (Array.isArray(res?.data)) return res.data
+  if (Array.isArray(res?.data?.data)) return res.data.data
+  return []
 }
 
 function formatTime(t) {
-  if (!t) return "";
-  const d = new Date(t);
-  if (isNaN(d.getTime())) return t;
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (!t) return ''
+  const d = new Date(t)
+  if (isNaN(d.getTime())) return t
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 // ---------- 发送消息 ----------
 
 async function ask() {
-  if (!input.value.trim() || streaming.value) return;
-  const q = input.value.trim();
+  if (!input.value.trim() || streaming.value) return
+  const q = input.value.trim()
 
-  // 兜底：如果没有当前会话，先建一个
   if (!currentSession.value) {
-    await createNewSession({ silent: true });
+    await createNewSession({ silent: true })
+  }
+  if (!currentSession.value) {
+    return
   }
 
-  const sessionId = currentSession.value.id;
-  const threadId = currentSession.value.threadId;
+  const sessionId = currentSession.value.id
 
-  messages.value.push({ role: "user", content: q });
-  messages.value.push({ role: "assistant", content: "" });
-  input.value = "";
-  scrollBottom();
-  streaming.value = true;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 120000);
+  messages.value.push({ role: 'user', content: q })
+  messages.value.push({ role: 'assistant', content: '' })
+  input.value = ''
+  scrollBottom()
+  streaming.value = true
+  streamStatus.value = ''
+
+  abortActiveStream()
+  const controller = new AbortController()
+  activeAbortController = controller
+  abortedByTimeout = false
+  const timeout = setTimeout(() => {
+    abortedByTimeout = true
+    controller.abort()
+  }, 120000)
+
   try {
-    const { token } = getAuthByPath(location.pathname);
+    const { token } = getAuthByPath(location.pathname)
     const resp = await fetch(`${API_BASE_URL}/ai/triage/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
       body: JSON.stringify({ symptoms: q, sessionId }),
       signal: controller.signal
-    });
+    })
     if (!resp.ok) {
-      const errText = await resp.text();
-      let errMsg = '请求失败';
-      try { errMsg = JSON.parse(errText).message || errMsg } catch (e) { /* ignore */ }
-      throw new Error(errMsg);
+      const errText = await resp.text()
+      let errMsg = '请求失败'
+      try { errMsg = JSON.parse(errText).message || errMsg } catch { /* ignore */ }
+      if (resp.status === 401) {
+        clearAuthByPath(location.pathname)
+        ElMessage.warning(errMsg !== '请求失败' ? errMsg : '登录已过期，请重新登录')
+        router.push('/patient/login')
+        messages.value.pop()
+        return
+      }
+      if (resp.status === 403) {
+        ElMessage.error(errMsg !== '请求失败' ? errMsg : '无权限访问导诊服务')
+        messages.value.pop()
+        return
+      }
+      throw new Error(errMsg)
     }
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const aiMsg = messages.value[messages.value.length - 1];
-    let completed = false;
+
+    const reader = resp.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const aiMsg = messages.value[messages.value.length - 1]
+    let completed = false
+    let currentEvent = ''
+    let streamError = ''
+
+    const handleSseLine = (rawLine) => {
+      const line = rawLine.replace(/\r$/, '')
+      if (!line) {
+        currentEvent = ''
+        return
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.substring(6).trim()
+        return
+      }
+      if (line.startsWith('data:')) {
+        const rawData = line.startsWith('data: ') ? line.substring(6) : line.substring(5)
+        if (currentEvent === 'status') {
+          try {
+            const parsed = JSON.parse(rawData)
+            streamStatus.value = parsed.status || ''
+          } catch {
+            streamStatus.value = rawData.trim()
+          }
+          scrollBottom()
+          return
+        }
+        if (currentEvent === 'error') {
+          try {
+            const parsed = JSON.parse(rawData)
+            streamError = parsed.error || rawData
+          } catch {
+            streamError = rawData || 'AI 导诊服务繁忙，请稍后再试'
+          }
+          completed = true
+          return
+        }
+        const { done: isDone, delta } = decodeSseDataLine(line)
+        if (isDone) { completed = true; return }
+        if (delta) {
+          if (streamStatus.value) streamStatus.value = ''
+          aiMsg.content += delta
+          scrollBottom()
+        }
+      }
+    }
+
     while (!completed) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read()
       if (done) {
         if (buffer) {
-          for (const line of buffer.split('\n')) {
-            if (line.startsWith('data:') && line.substring(5).trim()) {
-              const d = line.substring(5).trim();
-              if (d !== '[COMPLETE]') aiMsg.content += d;
-            }
+          for (const rawLine of buffer.split('\n')) {
+            handleSseLine(rawLine)
+            if (completed) break
           }
         }
-        completed = true;
-        break;
+        completed = true
+        break
       }
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        if (line.startsWith('event:') && line.substring(6).trim() === 'done') continue;
-        if (line.startsWith('data:')) {
-          const d = line.substring(5).trim();
-          if (d === '[COMPLETE]') { completed = true; break; }
-          aiMsg.content += d;
-          scrollBottom();
-        }
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const rawLine of lines) {
+        handleSseLine(rawLine)
+        if (completed) break
       }
     }
-    // 发送完成：刷新当前会话标题（如果是首条消息）+ 列表
-    if (currentSession.value) {
-      currentSession.value.messageCount = (currentSession.value.messageCount || 0) + 1;
+
+    if (streamError) {
+      throw new Error(streamError)
+    }
+
+    if (currentSession.value && currentSession.value.id === sessionId && aiMsg.content) {
+      currentSession.value.messageCount = (currentSession.value.messageCount || 0) + 1
       if ((currentSession.value.messageCount || 0) === 1) {
-        currentSession.value.title = q.length > 30 ? q.slice(0, 30) + "..." : q;
-        sessionTitle.value = currentSession.value.title;
+        currentSession.value.title = q.length > 30 ? q.slice(0, 30) + '...' : q
+        sessionTitle.value = currentSession.value.title
+      }
+      const inList = sessionsList.value.find(s => s.id === sessionId)
+      if (inList) {
+        inList.title = currentSession.value.title
+        inList.messageCount = currentSession.value.messageCount
+        inList.updateTime = new Date().toISOString()
       }
     }
   } catch (e) {
-    if (e.name !== 'AbortError') {
-      messages.value.pop();
-      showToast(e.message || "AI导诊 服务繁忙");
+    if (e.name === 'AbortError') {
+      if (abortedByTimeout) {
+        messages.value.pop()
+        ElMessage.error('AI 导诊响应超时，请稍后再试')
+      }
+    } else {
+      messages.value.pop()
+      ElMessage.error(e.message || 'AI 导诊服务繁忙，请稍后再试')
     }
   } finally {
-    clearTimeout(timeout);
-    streaming.value = false;
+    clearTimeout(timeout)
+    if (activeAbortController === controller) {
+      activeAbortController = null
+    }
+    streamStatus.value = ''
+    streaming.value = false
   }
 }
 </script>
 
 <style scoped>
-.triage-page{
-  position: fixed;
-  top: var(--van-nav-bar-height, 46px);
-  bottom: var(--van-tabbar-height, 50px);
-  left: 0; right: 0;
+.triage-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 18px;
+}
+
+/* ---------- Sidebar ---------- */
+.session-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar-top {
+  padding: 18px 16px 14px;
+  border-bottom: 1px solid var(--sm-border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sidebar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sm-text);
+}
+
+.sidebar-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.sidebar-placeholder {
+  padding: 8px;
+}
+
+.session-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--sm-surface-muted);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.session-item:hover {
+  background: #F0F9FA;
+  border-color: rgba(10, 79, 92, 0.16);
+}
+
+.session-item.active {
+  background: linear-gradient(135deg, rgba(10, 79, 92, 0.08) 0%, rgba(0, 212, 170, 0.12) 100%);
+  border-color: rgba(0, 212, 170, 0.5);
+}
+
+.session-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sm-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 4px;
+}
+
+.session-item-meta {
+  font-size: 11.5px;
+  color: var(--sm-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.session-del-btn {
+  opacity: 0;
+  color: var(--sm-text-muted) !important;
+  transition: opacity 0.18s ease, color 0.18s ease, background-color 0.18s ease;
+}
+
+.session-del-btn:hover {
+  color: var(--sm-danger) !important;
+  background-color: #FEF2F2 !important;
+}
+
+.session-item:hover .session-del-btn,
+.session-item.active .session-del-btn {
+  opacity: 1;
+}
+
+.sidebar-footer {
+  padding: 10px 12px;
+  border-top: 1px solid var(--sm-border-light);
+  display: flex;
+  justify-content: center;
+}
+
+.clear-all-btn {
   width: 100%;
-  background: var(--sm-bg, #f5f6fa);
-  z-index: 1;
-  display:flex; flex-direction:column;
+  height: 36px;
+  border-radius: 10px !important;
+  font-size: 13px;
+  color: var(--sm-text-secondary) !important;
+  transition: all 0.2s ease;
 }
 
-.triage-header {
-  background: linear-gradient(135deg, #0a4f5c 0%, #1490a1 100%);
-  color: #fff;
-  padding: 14px 16px;
-  display: flex; align-items: center; gap: 12px;
-  position: relative; z-index: 2; flex-shrink: 0;
+.clear-all-btn:not(.is-disabled):hover {
+  color: var(--sm-danger) !important;
+  background-color: #FEF2F2 !important;
 }
 
-.ai-avatar {
-  width: 44px; height: 44px; border-radius: 50%;
-  background: rgba(255,255,255,0.18);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 24px;
-  border: 2px solid rgba(255,255,255,0.3);
+/* ---------- Chat Panel ---------- */
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chat-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--sm-border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: linear-gradient(90deg, #F8FCFD 0%, #FFFFFF 100%);
   flex-shrink: 0;
 }
-.ai-info { flex: 1; min-width: 0; overflow:hidden; }
-.ai-info h1 { color:#fff; font-size:17px; font-weight:600; margin:0; }
-.session-title {
-  color:rgba(255,255,255,0.85); font-size:12px; margin:2px 0 0;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+
+.chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
 }
 
-.header-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
-.header-btn {
-  background:rgba(255,255,255,0.14); border:none; border-radius:6px;
-  color:#fff; font-size:12px; padding:5px 9px; cursor:pointer;
-  display:flex; align-items:center; line-height:1; white-space:nowrap;
-}
-.header-btn:active { background:rgba(255,255,255,0.28); }
-.header-btn.primary { background:rgba(0,212,170,0.25); }
-.header-btn.primary:active { background:rgba(0,212,170,0.4); }
-.header-btn.danger { background:rgba(239,68,68,0.22); }
-.header-btn.danger:active { background:rgba(239,68,68,0.38); }
-
-.msg-area{ flex:1; min-height:0; overflow-y:auto; padding:16px; padding-bottom:12px; }
-
-.msg-row { display:flex; gap:10px; margin-bottom:16px; align-items:flex-start; }
-.msg-row.user { flex-direction:row-reverse; }
-
-.sm-ai-avatar {
-  width:32px; height:32px; border-radius:50%;
-  display:flex; align-items:center; justify-content:center;
-  font-size:16px; flex-shrink:0; background:#e8ecf1;
-}
-.sm-ai-avatar.user { background:var(--sm-primary,#0a4f5c); }
-
-.cursor{ animation:blink 1s step-end infinite; margin-left:2px; color:var(--sm-primary); }
-@keyframes blink{0%,100%{opacity:1} 50%{opacity:0}}
-
-.input-bar{
-  display:flex; align-items:center;
-  padding:10px 12px; background:#fff;
-  border-top:1px solid #eef0f4;
-  gap:10px;
-  padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));
-  box-shadow:0 -2px 12px rgba(10,79,92,0.06);
-  flex-shrink:0;
-}
-.triage-input{ flex:1; background:#f5f6fa; border-radius:22px; overflow:hidden; }
-.triage-input :deep(.van-field__control){ padding:8px 6px; }
-.send-btn{ height:40px; border-radius:20px !important; padding:0 18px; font-weight:500; flex-shrink:0; }
-
-.sm-ai-bubble.user {
-  max-width:78%; padding:10px 14px;
-  border-radius:16px 4px 16px 16px;
-  background:var(--sm-primary,#0a4f5c); color:#fff;
-  font-size:14px; line-height:1.55;
-  word-break:break-word;
+.ai-badge-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--sm-primary) 0%, var(--sm-primary-light) 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(10, 79, 92, 0.2);
 }
 
-.sm-ai-bubble.assistant.triage-card {
-  max-width:92%; min-width:0;
-  background:#fff; border-radius:14px;
-  box-shadow:0 1px 8px rgba(10,79,92,0.08), 0 0 0 1px rgba(10,79,92,0.04);
-  padding:4px 0; overflow:hidden;
+.chat-header-info {
+  min-width: 0;
 }
 
-.tc-section { padding:10px 14px; }
-.tc-section + .tc-section { border-top:1px dashed #eef0f4; }
+.chat-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chat-title-row h1 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sm-accent-soft);
+  color: var(--sm-primary);
+}
+
+.status-chip .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sm-success);
+}
+
+.status-chip.busy .status-dot {
+  background: var(--sm-warning);
+  animation: blink 1s infinite;
+}
+
+.chat-session-sub {
+  font-size: 12.5px;
+  color: var(--sm-text-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mobile-history-btn {
+  display: none;
+}
+
+/* ---------- Messages ---------- */
+.msg-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px;
+  background: var(--sm-surface-muted);
+}
+
+.msg-inner {
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.msg-row {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+  align-items: flex-start;
+}
+
+.msg-row.user {
+  flex-direction: row-reverse;
+}
+
+.msg-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.msg-avatar.assistant {
+  background: var(--sm-accent-soft);
+  color: var(--sm-primary);
+  border: 1px solid rgba(0, 212, 170, 0.3);
+}
+
+.msg-avatar.user {
+  background: linear-gradient(135deg, var(--sm-primary), var(--sm-primary-light));
+  color: #fff;
+}
+
+.bubble-user {
+  max-width: 72%;
+  padding: 12px 18px;
+  border-radius: 16px 4px 16px 16px;
+  background: linear-gradient(135deg, var(--sm-primary) 0%, var(--sm-primary-light) 100%);
+  color: #fff;
+  font-size: 14.5px;
+  line-height: 1.65;
+  word-break: break-word;
+  box-shadow: 0 4px 14px rgba(10, 79, 92, 0.16);
+}
+
+.bubble-ai {
+  max-width: 86%;
+  min-width: 0;
+  background: #fff;
+  border-radius: 4px 16px 16px 16px;
+  border: 1px solid var(--sm-border);
+  box-shadow: var(--sm-shadow-xs);
+  overflow: hidden;
+}
+
+.tc-section {
+  padding: 14px 18px;
+}
+
+.tc-section + .tc-section {
+  border-top: 1px dashed var(--sm-border);
+}
 
 .tc-label {
-  font-size:12px; font-weight:600; color:#0a4f5c;
-  margin-bottom:4px; letter-spacing:0.3px;
-  display:flex; align-items:center; gap:4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sm-primary);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tc-label.is-warning {
+  color: #B45309;
 }
 
 .tc-text {
-  font-size:13.5px; color:#374151; line-height:1.55;
-  word-break:break-word;
+  font-size: 14px;
+  color: var(--sm-text-secondary);
+  line-height: 1.7;
+  word-break: break-word;
 }
-.tc-text :deep(p) { margin:0 0 3px; }
-.tc-text :deep(p:last-child) { margin-bottom:0; }
 
-.tc-text :deep(ol), .tc-text :deep(ul) { margin:4px 0 4px 18px; padding:0; }
-.tc-text :deep(li) { margin-bottom:3px; line-height:1.55; }
-.tc-text :deep(li)::marker { color:#0a4f5c; font-weight:600; }
-
-.dept-card {
-  display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;
-  background:linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%);
-  border:1px solid #a7f3d0; border-radius:10px; padding:10px 14px;
+.tc-text :deep(p) {
+  margin: 0 0 6px;
 }
-.dept-name { font-size:17px; font-weight:700; color:#065f46; letter-spacing:0.5px; }
-.dept-sub { font-size:13px; color:#047857; font-weight:500; }
+
+.tc-text :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.tc-text :deep(ol),
+.tc-text :deep(ul),
+.warning-box :deep(ol),
+.warning-box :deep(ul) {
+  margin: 6px 0 6px 20px;
+  padding: 0;
+}
+
+.tc-text :deep(li),
+.warning-box :deep(li) {
+  margin-bottom: 4px;
+}
+
+.tc-text :deep(li:last-child),
+.warning-box :deep(li:last-child) {
+  margin-bottom: 0;
+}
+
+.tc-text :deep(strong) {
+  color: var(--sm-text);
+  font-weight: 600;
+}
+
+.tc-text :deep(h4) {
+  margin: 8px 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sm-primary);
+}
+
+.warning-box :deep(p) {
+  margin: 0 0 6px;
+}
+
+.warning-box :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.warning-box :deep(strong) {
+  color: #78350F;
+  font-weight: 700;
+}
+
+.dept-raw-note {
+  margin-bottom: 10px;
+}
+
+.dept-recommend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dept-recommend-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ECFDF5 0%, #E6FAF5 100%);
+  border: 1px solid #A7F3D0;
+}
+
+.dept-recommend-bar.secondary {
+  padding: 10px 14px;
+  background: #F8FAFC;
+  border: 1px solid var(--sm-border);
+}
+
+.dept-info-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.dept-info-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dept-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.dept-role-badge.primary {
+  background: #059669;
+  color: #fff;
+}
+
+.dept-role-badge.secondary {
+  background: #E2E8F0;
+  color: #475569;
+}
+
+.dept-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: #065F46;
+}
+
+.dept-recommend-bar.secondary .dept-name {
+  font-size: 15px;
+  color: var(--sm-text);
+}
+
+.dept-ext-tag {
+  font-size: 11.5px;
+  color: #64748B;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  padding: 1px 7px;
+  border-radius: 6px;
+}
+
+.dept-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--sm-text-secondary);
+  line-height: 1.5;
+}
 
 .warning-box {
-  background:linear-gradient(135deg,#fefce8 0%,#fef3c7 100%);
-  border:1px solid #fcd34d; border-left:3px solid #f59e0b;
-  border-radius:8px; padding:10px 12px;
-  font-size:13px; color:#92400e; line-height:1.55;
-  word-break:break-word;
+  background: linear-gradient(135deg, #FEFCE8 0%, #FEF3C7 100%);
+  border: 1px solid #FCD34D;
+  border-left: 4px solid #F59E0B;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  color: #92400E;
+  line-height: 1.65;
 }
-.warning-box :deep(ol), .warning-box :deep(ul) { margin:4px 0 4px 18px; padding:0; }
-.warning-box :deep(li) { margin-bottom:3px; }
 
 .tc-disclaimer {
-  margin:6px 14px 10px;
-  padding:6px 10px;
-  background:#fafafa; border-radius:8px;
-  font-size:11px; color:#9ca3af;
-  text-align:center; letter-spacing:0.3px;
+  margin: 0 18px 14px;
+  padding: 8px 12px;
+  background: #F8FAFC;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: var(--sm-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
-/* ---- 会话列表弹窗 ---- */
-.history-popup .van-popup__content { display:flex; flex-direction:column; height:100%; }
-.history-header {
-  display:flex; align-items:center; justify-content:space-between;
-  padding:14px 16px; border-bottom:1px solid #eef0f4; flex-shrink:0;
+.tc-disclaimer-icon {
+  font-size: 13px;
+  color: var(--sm-slate-light);
+  flex-shrink: 0;
 }
-.history-title { font-size:16px; font-weight:600; color:#1f2937; }
-.history-close { font-size:20px; color:#9ca3af; padding:4px; }
 
-.history-list { flex:1; overflow-y:auto; padding:12px 16px; }
-.history-empty {
-  flex:1; display:flex; align-items:center; justify-content:center;
-  color:#9ca3af; font-size:14px;
+.tc-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--sm-text-muted);
 }
-.history-item {
-  background:#f9fafb; border-radius:10px; padding:12px;
-  margin-bottom:10px; cursor:pointer;
-  border:1px solid #eef0f4;
-  position:relative;
+
+.tc-tool-status {
+  padding-top: 8px;
+  padding-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--sm-primary);
 }
-.history-item.active {
-  background:#ecfeff; border-color:#67e8f9;
+
+.thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
-.history-item:active { background:#f3f4f6; }
-.history-time { font-size:12px; color:#6b7280; margin-bottom:6px; }
-.history-symptoms {
-  font-size:13px; color:#374151; line-height:1.55;
-  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
-  overflow:hidden; margin-bottom:4px;
-  padding-right:60px;
+
+.thinking-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sm-primary);
+  opacity: 0.35;
+  animation: thinkingPulse 1.2s infinite ease-in-out;
 }
-.history-label { color:#0a4f5c; font-weight:500; }
-.session-delete {
-  position:absolute; right:10px; bottom:10px;
-  background:transparent; border:1px solid #fca5a5; color:#dc2626;
-  border-radius:6px; font-size:11px; padding:3px 8px;
+
+.thinking-dots span:nth-child(2) {
+  animation-delay: 0.2s;
 }
-.session-delete:active { background:#fee2e2; }
+
+.thinking-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes thinkingPulse {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+
+.cursor {
+  display: inline-block;
+  margin-left: 18px;
+  margin-bottom: 8px;
+  color: var(--sm-primary);
+  animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* ---------- Quick prompts ---------- */
+.quick-prompts {
+  margin-top: 24px;
+  padding: 20px 22px;
+  border-radius: var(--sm-radius-lg);
+  background: #fff;
+  border: 1px solid var(--sm-border);
+}
+
+.quick-prompts-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sm-text-secondary);
+  margin-bottom: 12px;
+}
+
+.quick-prompts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.prompt-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-surface-muted);
+  color: var(--sm-text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.prompt-chip:hover {
+  border-color: var(--sm-accent);
+  background: var(--sm-sky);
+  color: var(--sm-primary);
+}
+
+/* ---------- Composer ---------- */
+.composer-bar {
+  padding: 14px 24px 16px;
+  background: #fff;
+  border-top: 1px solid var(--sm-border-light);
+  flex-shrink: 0;
+}
+
+.composer-inner {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.composer-input {
+  flex: 1;
+}
+
+.composer-input :deep(.el-textarea__inner) {
+  padding: 11px 14px;
+  font-size: 14px;
+  background: var(--sm-surface-muted);
+  border-radius: 12px !important;
+  box-shadow: 0 0 0 1px var(--sm-border) inset;
+}
+
+.composer-input :deep(.el-textarea__inner:focus) {
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--sm-primary) inset, 0 0 0 3px rgba(10, 79, 92, 0.08);
+}
+
+.composer-send {
+  height: 44px;
+  padding: 0 22px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 960px) {
+  .triage-workspace {
+    grid-template-columns: 1fr;
+  }
+  .session-sidebar {
+    display: none;
+  }
+  .mobile-history-btn {
+    display: inline-flex;
+  }
+  .quick-prompts-grid {
+    grid-template-columns: 1fr;
+  }
+  .msg-scroll {
+    padding: 16px;
+  }
+  .composer-bar {
+    padding: 12px 14px;
+  }
+}
 </style>

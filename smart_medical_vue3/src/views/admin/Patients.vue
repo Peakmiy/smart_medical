@@ -43,8 +43,9 @@
 
 <script setup lang="ts">
 import {ref,onMounted} from "vue";
+import {showApiError} from "@/api";
 import {adminApi} from "@/api/admin";
-import {ElMessage} from "element-plus";
+import {ElMessage, ElMessageBox} from "element-plus";
 const tableData=ref([]),
     keyword=ref(''),
     currentPage=ref(1),
@@ -67,15 +68,29 @@ function search(){
 }
 
 async function toggle(id:number){
-    await adminApi.togglePatientStatus(id);
-    ElMessage.success('状态已切换');
-    load()
+    try {
+        await ElMessageBox.confirm('确定切换该患者账号的启用/禁用状态吗？', '状态确认', {
+            confirmButtonText: '确认',
+            cancelButtonText: '取消',
+            type: 'warning'
+        })
+        await adminApi.togglePatientStatus(id);
+        ElMessage.success('状态已切换');
+        load()
+    } catch (e: any) {
+        if (e !== 'cancel' && e !== 'close') {
+            showApiError(e, '操作失败')
+        }
+    }
 }
 onMounted(()=>load())
 
 </script>
 
 <style scoped>
+h2 {
+  margin-bottom: 16px;
+}
 .toolbar {
   display: flex;
   align-items: center;

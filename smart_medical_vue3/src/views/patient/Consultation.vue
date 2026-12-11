@@ -1,83 +1,220 @@
 <template>
-<div class="consultation-page">
-  <div class="consultation-header">
-    <div class="doctor-avatar">👨‍⚕️</div>
-    <div class="consultation-info">
-      <h1>在线问诊</h1>
-      <p>预约 #{{ appointmentId }} · {{ statusText }}</p>
-    </div>
-    <div class="consultation-status">
-      <span class="status-dot" :class="wsConnected?'online':'offline'"></span>
-      <span>{{ wsConnected?'连接中':'未连接' }}</span>
-    </div>
-  </div>
+  <div class="consult-workspace sm-fade-in">
+    <!-- 左侧问诊信息栏 -->
+    <aside class="info-sidebar sm-surface-card">
+      <div class="info-banner">
+        <div class="doc-badge-avatar">
+          <DepartmentIcon icon-key="general-practice" :size="30" />
+        </div>
+        <h2>在线图文问诊</h2>
+        <p>预约编号 #{{ appointmentId }}</p>
+        <div class="ws-pill" :class="isCompleted ? 'completed' : (wsConnected ? 'online' : 'offline')">
+          <span class="ws-dot"></span>
+          <span>{{ isCompleted ? '问诊已结束' : (wsConnected ? '实时通道已连接' : '连接中...') }}</span>
+        </div>
+      </div>
 
-  <div class="msg-area" ref="msgBox">
-    <van-empty v-if="messages.length===0 && !loading" description="暂无消息，开始和医生沟通吧" />
-    <van-loading v-if="loading" style="text-align:center;padding-top:40px"/>
-    <div v-for="m in messages" :key="m.id" :class="['msg-item', m.senderType==='PATIENT'?'msg-right':'msg-left']">
-      <div class="msg-sender">{{ m.senderType==='PATIENT'?'我':'医生' }}</div>
-      <div class="msg-bubble">{{ m.content }}</div>
-    </div>
-  </div>
+      <div class="info-body">
+        <div v-if="appointment" class="meta-list">
+          <div class="meta-row">
+            <span class="m-label">接诊医生</span>
+            <span class="m-val">{{ appointment.doctorName || '接诊医生' }}</span>
+          </div>
+          <div v-if="appointment.departmentName" class="meta-row">
+            <span class="m-label">就诊科室</span>
+            <span class="m-val">{{ appointment.departmentName }}</span>
+          </div>
+          <div v-if="appointment.appointmentDate" class="meta-row">
+            <span class="m-label">预约日期</span>
+            <span class="m-val">{{ appointment.appointmentDate }} {{ formatPeriod(appointment.period) }}</span>
+          </div>
+        </div>
 
-  <div class="input-bar">
-    <input v-model="inputText" placeholder="请输入消息..." class="msg-input" @keyup.enter="send" />
-    <button class="msg-send-btn" @click="send" :disabled="sending || !consultationId">{{ sending?'发送中':'发送' }}</button>
+        <div class="consult-tips">
+          <div class="tips-title">沟通提示</div>
+          <ul>
+            <li>请尽量清晰说明主要症状、发病时间与用药情况。</li>
+            <li>问诊结束后，医生出具的病历与处方将自动保存至「就诊记录」。</li>
+          </ul>
+        </div>
+
+        <div class="sidebar-actions">
+          <el-button plain style="width: 100%" @click="router.push('/patient/appointments')">
+            <el-icon><ArrowLeft /></el-icon>
+            <span>返回我的预约</span>
+          </el-button>
+          <el-button type="primary" plain style="width: 100%" @click="router.push('/patient/record/' + appointmentId)">
+            <el-icon><Document /></el-icon>
+            <span>查看本次病历</span>
+          </el-button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧实时聊天区 -->
+    <section class="chat-panel sm-surface-card">
+      <header class="chat-header">
+        <div>
+          <h1>{{ appointment?.doctorName ? `与 ${appointment.doctorName} 医生沟通中` : '医生在线问诊' }}</h1>
+          <p>{{ statusText }}</p>
+        </div>
+        <div class="header-right-actions">
+          <span v-if="isCompleted" class="sm-badge sm-badge-info">
+            问诊已完成
+          </span>
+          <span v-else class="sm-badge" :class="wsConnected ? 'sm-badge-success' : 'sm-badge-warning'">
+            {{ wsConnected ? '实时在线' : '重连中' }}
+          </span>
+          <el-button class="mobile-back-btn" plain size="small" @click="router.push('/patient/appointments')">
+            返回预约
+          </el-button>
+        </div>
+      </header>
+
+      <div class="msg-area" ref="msgBox">
+        <div class="msg-inner">
+          <div v-if="loading" class="loading-wrap">
+            <el-skeleton :rows="4" animated />
+          </div>
+          <el-empty
+            v-else-if="initError"
+            :description="initError"
+          >
+            <el-button type="primary" @click="router.push('/patient/appointments')">返回我的预约</el-button>
+          </el-empty>
+          <el-empty
+            v-else-if="messages.length === 0"
+            description="暂无对话记录，向医生发送第一条消息开始问诊吧"
+          />
+          <template v-else>
+            <div
+              v-for="m in messages"
+              :key="m.id"
+              class="msg-row"
+              :class="m.senderType === 'PATIENT' ? 'is-me' : 'is-doc'"
+            >
+              <div class="msg-avatar" :class="m.senderType === 'PATIENT' ? 'me' : 'doc'">
+                {{ m.senderType === 'PATIENT' ? '我' : '医' }}
+              </div>
+              <div class="msg-content">
+                <div class="msg-sender">{{ m.senderType === 'PATIENT' ? '我' : (appointment?.doctorName || '医生') }}</div>
+                <div class="msg-bubble">{{ m.content }}</div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <footer class="composer-bar" v-if="!isCompleted && !initError">
+        <div class="composer-inner">
+          <el-input
+            v-model="inputText"
+            type="textarea"
+            :autosize="{ minRows: 1, maxRows: 4 }"
+            resize="none"
+            placeholder="请输入您想向医生咨询的内容（Enter 发送，Shift + Enter 换行）..."
+            @keydown.enter.exact.prevent="send"
+          />
+          <el-button
+            type="primary"
+            class="send-btn"
+            :loading="sending"
+            :disabled="!consultationId || !inputText.trim()"
+            @click="send"
+          >
+            <el-icon v-if="!sending"><Promotion /></el-icon>
+            <span>{{ sending ? '发送中' : '发送' }}</span>
+          </el-button>
+        </div>
+      </footer>
+      <footer class="composer-bar" v-else-if="isCompleted">
+        <div class="composer-inner" style="justify-content: center; color: #64748B; font-size: 13px; padding: 8px 0;">
+          本次问诊已结束，您可前往「我的病历」查看完整诊断与处方
+        </div>
+      </footer>
+    </section>
   </div>
-</div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, nextTick, onBeforeUnmount, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { ArrowLeft, Document, Promotion } from '@element-plus/icons-vue'
+import DepartmentIcon from '@/components/DepartmentIcon.vue'
 import { patientApi } from '@/api/patient'
-import { WS_BASE_URL } from '@/api'
-import { showToast } from 'vant'
-
+import { WS_BASE_URL, isHandledApiError, showApiError } from '@/api'
 import { getAuthByPath } from '@/utils/auth'
 
 const route = useRoute()
 const router = useRouter()
 const appointmentId = Number(route.params.id)
+
+const appointment = ref<any>(null)
 const consultationId = ref<number | null>(null)
+const consultationStatus = ref<string>('IN_PROGRESS')
+const initError = ref('')
+const isCompleted = computed(() => consultationStatus.value === 'COMPLETED')
 const messages = ref<any[]>([])
 const inputText = ref('')
 const sending = ref(false)
 const loading = ref(true)
 const wsConnected = ref(false)
-const msgBox = ref<any>(null)
+const msgBox = ref<HTMLElement | null>(null)
 let ws: WebSocket | null = null
+let heartbeatTimer: number | null = null
+let reconnectTimer: number | null = null
+let visibilityDebounceTimer: number | null = null
+let unmounted = false
+let reconnectAttempts = 0
+const MAX_RECONNECT_ATTEMPTS = 5
 
 const statusText = computed(() => {
-  if (!consultationId.value) return '准备咨询'
-  return wsConnected.value ? '实时沟通中' : '加载中'
+  if (initError.value) return initError.value
+  if (!consultationId.value) return '正在初始化问诊会话...'
+  if (isCompleted.value) return '本次问诊已完成（仅可查看历史记录）'
+  return wsConnected.value ? '医患实时消息通道已就绪' : '正在尝试重新连接实时通道...'
 })
 
+function formatPeriod(period?: string) {
+  if (!period) return ''
+  const p = String(period).toUpperCase()
+  if (p === 'AM') return '上午'
+  if (p === 'PM') return '下午'
+  return period
+}
+
 async function initConsultation() {
-  const { token, userRole } = getAuthByPath(location.pathname)
-  console.log(`[PatientConsultation] appointmentId=${appointmentId} | role=${userRole} | hasToken=${!!token}`)
+  initError.value = ''
   try {
-    const r = await patientApi.getConsultationByAppointment(appointmentId)
-    console.log('[PatientConsultation] init success:', r.data)
-    if (r.data) {
-      consultationId.value = r.data.id
+    const [consRes, apptRes] = await Promise.all([
+      patientApi.getConsultationByAppointment(appointmentId),
+      patientApi.getAppointment(appointmentId).catch(() => null)
+    ])
+    if (consRes.data) {
+      consultationId.value = consRes.data.id
+      consultationStatus.value = consRes.data.status || 'IN_PROGRESS'
+    }
+    if (apptRes?.data) {
+      appointment.value = apptRes.data
     }
   } catch (e: any) {
-    console.error('[PatientConsultation] init failed:', e.response?.status, e.response?.data)
-    showToast(e.response?.data?.message || '咨询初始化失败')
+    const msg = e.response?.data?.message || '咨询初始化失败'
+    initError.value = msg
+    if (!isHandledApiError(e)) {
+      ElMessage.error(msg)
+    }
   }
 }
 
 async function load() {
   if (!consultationId.value) return
-  console.log(`[PatientConsultation] load messages | consultationId=${consultationId.value}`)
   try {
     const r = await patientApi.getMessages(consultationId.value, { page: 1, size: 200 })
     messages.value = r.data.records || []
     scrollBottom()
   } catch (e: any) {
-    console.error('[PatientConsultation] load messages failed:', e.response?.status, e.response?.data)
+    console.error('[PatientConsultation] load messages failed:', e)
   } finally {
     loading.value = false
   }
@@ -91,15 +228,19 @@ function scrollBottom() {
   })
 }
 
-let reconnectTimer: number | null = null
+function clearHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer)
+    heartbeatTimer = null
+  }
+}
 
 function connectWs() {
-  if (!consultationId.value) return
+  if (unmounted || !consultationId.value || isCompleted.value) return
   const { token } = getAuthByPath(location.pathname)
-  if (!token) {
-    console.warn('[PatientConsultation] ws skipped: no token')
-    return
-  }
+  if (!token) return
+
+  clearHeartbeat()
   if (ws) {
     ws.onclose = null
     ws.close()
@@ -109,22 +250,21 @@ function connectWs() {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
   }
-  const url = `${WS_BASE_URL}/ws/consultation/${consultationId.value}?token=${token}`
-  console.log(`[PatientConsultation] ws connecting | ${url.replace(/token=.*/, 'token=***')}`)
+
+  const url = `${WS_BASE_URL}/ws/consultation/${consultationId.value}?token=${encodeURIComponent(token)}`
   try {
     ws = new WebSocket(url)
-    let heartbeatTimer: number | null = null
+
     ws.onopen = () => {
       wsConnected.value = true
-      console.log('[PatientConsultation] ws connected')
+      reconnectAttempts = 0
+      clearHeartbeat()
       heartbeatTimer = window.setInterval(() => {
-        if (ws?.readyState === WebSocket.OPEN) {
-          ws.send('ping')
-        }
+        if (ws?.readyState === WebSocket.OPEN) ws.send('ping')
       }, 25000)
     }
+
     ws.onmessage = (e: MessageEvent) => {
-      console.log('[PatientConsultation] ws message:', e.data)
       try {
         if (e.data === 'pong' || e.data === 'ping') return
         const msg = JSON.parse(e.data)
@@ -136,17 +276,17 @@ function connectWs() {
         console.error('[PatientConsultation] ws message parse error:', x)
       }
     }
-    ws.onclose = (e) => {
+
+    ws.onclose = () => {
       wsConnected.value = false
-      console.warn('[PatientConsultation] ws closed:', e.code, e.reason)
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer)
-        heartbeatTimer = null
+      clearHeartbeat()
+      if (!unmounted && !isCompleted.value && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+        reconnectAttempts++
+        reconnectTimer = window.setTimeout(connectWs, 3000)
       }
-      reconnectTimer = window.setTimeout(connectWs, 3000)
     }
-    ws.onerror = (e) => {
-      console.error('[PatientConsultation] ws error:', e)
+
+    ws.onerror = () => {
       ws?.close()
     }
   } catch (e) {
@@ -155,33 +295,28 @@ function connectWs() {
 }
 
 async function send() {
-  if (!inputText.value.trim() || !consultationId.value) return
+  if (isCompleted.value || !inputText.value.trim() || !consultationId.value || sending.value) return
   sending.value = true
   try {
-    const res = await patientApi.sendMessage(consultationId.value, { content: inputText.value })
+    const res = await patientApi.sendMessage(consultationId.value, { content: inputText.value.trim() })
     if (!messages.value.some(m => m.id === res.data.id)) {
       messages.value.push(res.data)
     }
     inputText.value = ''
     scrollBottom()
   } catch (e: any) {
-    showToast(e.response?.data?.message || '发送失败')
+    showApiError(e, '消息发送失败')
   } finally {
     sending.value = false
   }
 }
 
-let visibilityDebounceTimer: number | null = null
-
 function onVisibilityChange() {
-  console.log(`[PatientConsultation] visibilitychange | hidden=${document.hidden} | consultationId=${consultationId.value}`)
   if (!document.hidden && consultationId.value) {
     if (visibilityDebounceTimer) clearTimeout(visibilityDebounceTimer)
     visibilityDebounceTimer = window.setTimeout(() => {
       load()
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        connectWs()
-      }
+      if (!isCompleted.value && (!ws || ws.readyState !== WebSocket.OPEN)) connectWs()
     }, 300)
   }
 }
@@ -189,14 +324,16 @@ function onVisibilityChange() {
 onMounted(async () => {
   const { token } = getAuthByPath(location.pathname)
   if (!token) {
-    showToast('登录已过期，请重新登录')
+    ElMessage.warning('登录已过期，请重新登录')
     router.replace('/patient/login')
     return
   }
   await initConsultation()
   if (consultationId.value) {
     await load()
-    connectWs()
+    if (!isCompleted.value) {
+      connectWs()
+    }
   } else {
     loading.value = false
   }
@@ -204,11 +341,11 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   document.removeEventListener('visibilitychange', onVisibilityChange)
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
+  clearHeartbeat()
+  if (reconnectTimer) clearTimeout(reconnectTimer)
+  if (visibilityDebounceTimer) clearTimeout(visibilityDebounceTimer)
   if (ws) {
     ws.onclose = null
     ws.close()
@@ -218,188 +355,317 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.consultation-page{
-  position: fixed;
-  top: var(--van-nav-bar-height, 46px);
-  bottom: var(--van-tabbar-height, 50px);
-  left: 0;
-  right: 0;
-  width: 100%;
-  background: var(--sm-bg);
-  z-index: 1;
-  display:flex;
-  flex-direction:column;
+.consult-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 18px;
 }
 
-.consultation-header {
-  background: linear-gradient(135deg, var(--sm-primary) 0%, var(--sm-primary-light) 100%);
+/* ---------- Sidebar ---------- */
+.info-sidebar {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.info-banner {
+  background: linear-gradient(145deg, var(--sm-primary) 0%, var(--sm-primary-light) 100%);
   color: #fff;
-  padding: 14px 16px;
+  padding: 26px 20px;
+  text-align: center;
+}
+
+.doc-badge-avatar {
+  width: 62px;
+  height: 62px;
+  border-radius: 18px;
+  margin: 0 auto 12px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  color: #fff;
   display: flex;
   align-items: center;
+  justify-content: center;
+}
+
+.info-banner h2 {
+  color: #fff;
+  font-size: 18px;
+  margin-bottom: 4px;
+}
+
+.info-banner p {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.78);
+  margin-bottom: 14px;
+}
+
+.ws-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+}
+
+.ws-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.ws-pill.online .ws-dot {
+  background: var(--sm-accent);
+  box-shadow: 0 0 8px var(--sm-accent);
+}
+
+.ws-pill.offline .ws-dot {
+  background: var(--sm-warning);
+}
+
+.ws-pill.completed .ws-dot {
+  background: var(--sm-info);
+}
+
+.info-body {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  flex: 1;
+}
+
+.meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meta-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--sm-surface-muted);
+}
+
+.m-label {
+  color: var(--sm-text-muted);
+}
+
+.m-val {
+  color: var(--sm-text);
+  font-weight: 600;
+}
+
+.consult-tips {
+  background: var(--sm-sky);
+  border-radius: var(--sm-radius);
+  padding: 14px 16px;
+}
+
+.tips-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sm-primary);
+  margin-bottom: 8px;
+}
+
+.consult-tips ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  color: var(--sm-text-secondary);
+  line-height: 1.65;
+}
+
+.sidebar-actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sidebar-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+/* ---------- Chat Panel ---------- */
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chat-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--sm-border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
 }
 
-.doctor-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.18);
+.chat-header h1 {
+  font-size: 17px;
+  margin-bottom: 2px;
+}
+
+.chat-header p {
+  font-size: 12.5px;
+  color: var(--sm-text-muted);
+}
+
+.header-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mobile-back-btn {
+  display: none;
+}
+
+.msg-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px;
+  background: var(--sm-surface-muted);
+}
+
+.msg-inner {
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.loading-wrap {
+  background: #fff;
+  padding: 24px;
+  border-radius: var(--sm-radius);
+}
+
+.msg-row {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 18px;
+  align-items: flex-start;
+}
+
+.msg-row.is-me {
+  flex-direction: row-reverse;
+}
+
+.msg-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 24px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  font-size: 14px;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
-.consultation-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.consultation-info h1 {
+.msg-avatar.me {
+  background: linear-gradient(135deg, var(--sm-primary), var(--sm-primary-light));
   color: #fff;
-  font-size: 17px;
-  font-weight: 600;
-  margin: 0;
 }
 
-.consultation-info p {
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 12px;
-  margin: 2px 0 0;
+.msg-avatar.doc {
+  background: var(--sm-accent-soft);
+  color: var(--sm-primary);
+  border: 1px solid rgba(0, 212, 170, 0.35);
 }
 
-.consultation-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: rgba(255, 255, 255, 0.12);
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  flex-shrink: 0;
-}
-
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.status-dot.online {
-  background: var(--sm-success);
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
-}
-
-.status-dot.offline {
-  background: var(--sm-text-muted);
-}
-
-.msg-area{
-  flex:1;
-  min-height:0;
-  overflow-y:auto;
-  padding:12px 14px;
-}
-
-.msg-item{
-  margin:14px 0;
-  max-width:85%;
+.msg-content {
+  max-width: 72%;
   display: flex;
   flex-direction: column;
 }
 
-.msg-right{
-  margin-left:auto;
-  text-align:right;
+.msg-row.is-me .msg-content {
   align-items: flex-end;
 }
 
-.msg-left{
-  margin-right:auto;
-  text-align:left;
-  align-items: flex-start;
-}
-
-.msg-sender{
-  font-size:11px;
+.msg-sender {
+  font-size: 12px;
   color: var(--sm-text-muted);
-  margin-bottom:4px;
+  margin-bottom: 4px;
 }
 
-.msg-bubble{
-  display:inline-block;
-  padding:10px 14px;
-  border-radius:14px;
-  font-size:15px;
-  line-height:1.5;
-  word-break:break-word;
+.msg-bubble {
+  padding: 11px 16px;
+  border-radius: 14px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 
-.msg-right .msg-bubble{
+.msg-row.is-me .msg-bubble {
   background: linear-gradient(135deg, var(--sm-primary) 0%, var(--sm-primary-light) 100%);
-  color:#fff;
-  border-bottom-right-radius:4px;
+  color: #fff;
+  border-top-right-radius: 4px;
+  box-shadow: 0 4px 12px rgba(10, 79, 92, 0.16);
 }
 
-.msg-left .msg-bubble{
-  background:#fff;
+.msg-row.is-doc .msg-bubble {
+  background: #fff;
   color: var(--sm-text);
   border: 1px solid var(--sm-border);
-  border-bottom-left-radius:4px;
+  border-top-left-radius: 4px;
 }
 
-.input-bar{
-  display:flex;
-  align-items:center;
-  padding:10px 12px;
-  padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px));
-  background:#fff;
-  border-top:1px solid var(--sm-border);
-  gap:10px;
+.composer-bar {
+  padding: 14px 24px 16px;
+  background: #fff;
+  border-top: 1px solid var(--sm-border-light);
   flex-shrink: 0;
-  box-shadow: 0 -2px 12px rgba(10, 79, 92, 0.06);
 }
 
-.msg-input{
-  flex:1;
-  height:42px;
-  border:1px solid var(--sm-border);
-  border-radius:21px;
-  padding:0 16px;
-  font-size:15px;
-  outline:none;
-  background: var(--sm-bg);
-  transition: border-color 0.2s;
+.composer-inner {
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
 }
 
-.msg-input:focus{
-  border-color: var(--sm-primary);
+.composer-inner :deep(.el-textarea__inner) {
+  padding: 10px 14px;
+  font-size: 14px;
+  background: var(--sm-surface-muted);
+  border-radius: 12px !important;
+  box-shadow: 0 0 0 1px var(--sm-border) inset;
 }
 
-.msg-send-btn{
-  height:42px;
-  padding:0 20px;
-  border:none;
-  border-radius:21px;
-  background: linear-gradient(135deg, var(--sm-primary) 0%, var(--sm-primary-light) 100%);
-  color:#fff;
-  font-size:15px;
-  white-space:nowrap;
-  flex-shrink:0;
-  box-shadow: 0 4px 12px rgba(10, 79, 92, 0.2);
-  transition: all 0.2s;
+.send-btn {
+  height: 44px;
+  padding: 0 22px;
+  flex-shrink: 0;
 }
 
-.msg-send-btn:active{
-  transform: translateY(1px);
-}
-
-.msg-send-btn:disabled{
-  opacity:.6;
-  cursor: not-allowed;
+@media (max-width: 960px) {
+  .consult-workspace {
+    grid-template-columns: 1fr;
+  }
+  .info-sidebar {
+    display: none;
+  }
+  .mobile-back-btn {
+    display: inline-flex;
+  }
+  .msg-area {
+    padding: 16px;
+  }
 }
 </style>

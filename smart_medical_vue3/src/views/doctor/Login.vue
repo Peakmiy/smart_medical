@@ -47,6 +47,7 @@
 
 <script setup lang="ts">
 import {ref} from 'vue'
+import {showApiError} from '@/api'
 import {doctorApi} from '@/api/doctor'
 import {useUserStore} from '@/stores/user'
 import {useRouter} from 'vue-router'
@@ -67,7 +68,7 @@ async function doLogin(){
     ElMessage.success('登录成功')
     router.push('/doctor/dashboard')
   }catch(e:any){
-    ElMessage.error(e.response?.data?.message||'登录失败')
+    showApiError(e, '登录失败')
   }finally{
     loading.value=false
   }
@@ -129,6 +130,9 @@ async function doLogin(){
   margin-bottom: 20px;
   position: relative;
   z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .logo {
@@ -245,7 +249,7 @@ async function doLogin(){
     min-height: 220px;
   }
   .form-side {
-    padding: 32px 24px;
+    padding: 56px 24px 32px;
   }
   .brand-desc {
     margin-top: 16px;

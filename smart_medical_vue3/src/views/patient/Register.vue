@@ -1,228 +1,390 @@
 <template>
-<div class="register-page sm-bg-gradient">
-  <div class="sm-bg-grid"></div>
-  <div class="sm-bg-pulse"></div>
+  <div class="register-page sm-bg-gradient">
+    <div class="sm-bg-grid"></div>
+    <div class="sm-bg-pulse"></div>
 
-  <div class="register-header sm-fade-up">
-    <div class="back-btn" @click="$router.back()">
-      <van-icon name="arrow-left" />
-    </div>
-    <div class="logo-ring sm-heartbeat">
-      <img class="logo" src="@/assets/logo.jpg" alt="logo"/>
-    </div>
-    <h1 class="title">注册账号</h1>
-    <p class="subtitle">加入智慧医疗，开启便捷就医</p>
-  </div>
+    <div class="register-panel sm-fade-up">
+      <div class="brand-side">
+        <div class="logo-ring sm-heartbeat">
+          <img class="logo" src="@/assets/logo.jpg" alt="智慧医疗" />
+        </div>
+        <h1 class="brand-title">智慧医疗</h1>
+        <p class="brand-subtitle">SMART MEDICAL · 新用户注册</p>
+        <div class="health-bar"><div class="health-pulse"></div></div>
+        <p class="brand-desc">加入智慧医疗服务平台，一站式管理个人健康档案、在线挂号与 AI 智能导诊</p>
+      </div>
 
-  <div class="form-box sm-fade-up sm-delay-2">
-    <van-form @submit="onRegister">
-      <van-cell-group class="register-fields">
-        <van-field
-          v-model="phone"
-          name="phone"
-          label="手机号"
-          placeholder="请输入手机号"
-          :rules="[{required:true}]"
-          left-icon="phone-o"
-        />
-        <van-field
-          v-model="code"
-          name="code"
-          label="验证码"
-          placeholder="请输入验证码"
-          :rules="[{required:true}]"
+      <div class="form-side">
+        <div class="back-action" @click="router.push('/patient/login')">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>返回登录</span>
+        </div>
+
+        <h2 class="form-title">创建患者账号</h2>
+        <p class="form-subtitle">填写手机号并验证即可快速注册</p>
+
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          class="register-form"
+          @submit.prevent="onRegister"
         >
-          <template #button>
-            <van-button size="small" type="primary" @click="sendCode" :disabled="cooldown>0" class="code-btn">
-              {{cooldown>0?cooldown+'s':'获取验证码'}}
-            </van-button>
-          </template>
-        </van-field>
-        <van-field
-          v-model="password"
-          name="password"
-          label="密码"
-          placeholder="请设置密码"
-          type="password"
-          :rules="[{required:true}]"
-          left-icon="lock"
-        />
-      </van-cell-group>
+          <el-form-item prop="phone">
+            <el-input v-model="form.phone" placeholder="请输入手机号" size="large" clearable>
+              <template #prefix><el-icon><Iphone /></el-icon></template>
+            </el-input>
+          </el-form-item>
 
-      <div class="btn-row">
-        <van-button round block type="primary" native-type="submit" :loading="loading" class="register-btn">
-          注 册
-        </van-button>
-      </div>
+          <el-form-item prop="code">
+            <div class="code-row">
+              <el-input v-model="form.code" placeholder="请输入验证码" size="large" clearable>
+                <template #prefix><el-icon><Message /></el-icon></template>
+              </el-input>
+              <el-button
+                type="primary"
+                plain
+                size="large"
+                class="code-btn"
+                :disabled="cooldown > 0"
+                @click="sendCode"
+              >
+                {{ cooldown > 0 ? `${cooldown}s 后重试` : '获取验证码' }}
+              </el-button>
+            </div>
+          </el-form-item>
 
-      <div class="link-row">
-        <span class="link-text">已有账号？</span>
-        <span class="link-action" @click="$router.push('/patient/login')">立即登录</span>
+          <el-form-item prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              placeholder="请设置登录密码"
+              show-password
+              size="large"
+            >
+              <template #prefix><el-icon><Lock /></el-icon></template>
+            </el-input>
+          </el-form-item>
+
+          <el-form-item class="submit-item">
+            <el-button
+              type="primary"
+              size="large"
+              class="submit-btn"
+              native-type="submit"
+              :loading="loading"
+            >
+              立即注册
+            </el-button>
+          </el-form-item>
+        </el-form>
+
+        <div class="link-row">
+          <span class="link-text">已有账号？</span>
+          <span class="link-action" @click="router.push('/patient/login')">直接登录</span>
+        </div>
       </div>
-    </van-form>
+    </div>
   </div>
-</div>
 </template>
 
 <script setup lang="ts">
-import {ref} from 'vue'
-import {patientApi} from '@/api/patient'
-import {useUserStore} from '@/stores/user'
-import {useRouter} from 'vue-router'
-import {showToast} from 'vant'
+import { ref, reactive, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ArrowLeft, Iphone, Message, Lock } from '@element-plus/icons-vue'
+import { showApiError } from '@/api'
+import { patientApi } from '@/api/patient'
+import { useUserStore } from '@/stores/user'
 
-const phone=ref(''),code=ref(''),password=ref(''),loading=ref(false),cooldown=ref(0),store=useUserStore(),router=useRouter()
+const router = useRouter()
+const store = useUserStore()
+const formRef = ref<FormInstance>()
+const loading = ref(false)
+const cooldown = ref(0)
+let timer: number | null = null
 
-function sendCode(){
-    patientApi.sendCode(phone.value).then(()=>{
-        showToast('验证码已发送，请查看控制台')
-            cooldown.value=60
-            const t=setInterval(()=>{
-                cooldown.value--;
-                if(cooldown.value<=0)clearInterval(t)
-            },1000)
-}).catch((e:any)=>showToast(e.response?.data?.message||'发送失败'))
+const form = reactive({
+  phone: '',
+  code: '',
+  password: ''
+})
+
+const rules: FormRules = {
+  phone: [{ required: true, message: '请输入手机号', trigger: 'blur' }],
+  code: [{ required: true, message: '请输入验证码', trigger: 'blur' }],
+  password: [{ required: true, message: '请设置密码', trigger: 'blur' }]
 }
 
-async function onRegister(){
-  loading.value=true
-  try{
-    const res=await patientApi.register({phone:phone.value,code:code.value,password:password.value})
+function sendCode() {
+  if (!form.phone.trim()) {
+    ElMessage.warning('请先输入手机号')
+    return
+  }
+  patientApi.sendCode(form.phone.trim()).then(() => {
+    ElMessage.success('验证码已发送，请查看控制台')
+    cooldown.value = 60
+    timer = window.setInterval(() => {
+      cooldown.value--
+      if (cooldown.value <= 0 && timer) {
+        clearInterval(timer)
+        timer = null
+      }
+    }, 1000)
+  }).catch((e: any) => {
+    showApiError(e, '验证码发送失败')
+  })
+}
+
+async function onRegister() {
+  if (!formRef.value) return
+  const valid = await formRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  loading.value = true
+  try {
+    const res = await patientApi.register({
+      phone: form.phone.trim(),
+      code: form.code.trim(),
+      password: form.password
+    })
     store.login(res.data)
-    showToast('注册成功')
+    ElMessage.success('注册成功')
     router.push('/patient/home')
-  }catch(e:any){
-    showToast(e.response?.data?.message||'注册失败')
-  }finally{loading.value=false}
+  } catch (e: any) {
+    showApiError(e, '注册失败')
+  } finally {
+    loading.value = false
+  }
 }
+
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <style scoped>
-.register-page{
+.register-page {
   min-height: 100vh;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
   position: relative;
 }
 
-.register-header {
-  text-align: center;
-  padding: 44px 24px 28px;
+.register-panel {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  width: 900px;
+  max-width: 96vw;
+  min-height: 540px;
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(24px);
+  border-radius: var(--sm-radius-xl);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.24);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.5);
   position: relative;
   z-index: 1;
 }
 
-.back-btn {
-  position: absolute;
-  left: 16px;
-  top: 16px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
+.brand-side {
+  background: linear-gradient(160deg, var(--sm-primary) 0%, var(--sm-primary-dark) 100%);
+  color: #fff;
+  padding: 48px 36px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  font-size: 18px;
-  cursor: pointer;
-  transition: background 0.2s;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
 }
 
-.back-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+.brand-side::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 25% 20%, rgba(0, 212, 170, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 80% 85%, rgba(14, 165, 233, 0.14) 0%, transparent 45%);
+  pointer-events: none;
 }
 
 .logo-ring {
-  width: 88px;
-  height: 88px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
-  margin: 0 auto 16px;
   padding: 4px;
-  background: linear-gradient(135deg, rgba(0, 212, 170, 0.6), rgba(255, 255, 255, 0.2));
+  background: linear-gradient(135deg, rgba(0, 212, 170, 0.65), rgba(255, 255, 255, 0.2));
+  margin-bottom: 18px;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .logo {
-  width: 76px;
-  height: 76px;
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
   object-fit: cover;
-  border: 3px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  border: 3px solid rgba(255, 255, 255, 0.92);
 }
 
-.title {
+.brand-title {
   color: #fff;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
-  margin: 0;
-}
-
-.subtitle {
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 13px;
-  margin: 8px 0 0;
-}
-
-.form-box{
-  flex: 1;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(20px);
-  border-radius: 28px 28px 0 0;
-  padding: 28px 24px 40px;
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.12);
+  letter-spacing: 3px;
   position: relative;
   z-index: 1;
 }
 
-.register-fields {
-  border: 1px solid var(--sm-border);
-  border-radius: var(--sm-radius-lg);
+.brand-subtitle {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  letter-spacing: 2.5px;
+  margin: 8px 0 16px;
+  font-family: var(--sm-font-mono);
+  position: relative;
+  z-index: 1;
+}
+
+.health-bar {
+  width: 84px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
   overflow: hidden;
-  box-shadow: var(--sm-shadow-sm);
+  position: relative;
+  z-index: 1;
 }
 
-.code-btn {
-  border-radius: 10px !important;
-  height: 30px;
-  padding: 0 12px;
+.health-pulse {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 40%;
+  background: var(--sm-accent);
+  border-radius: 2px;
+  animation: healthMove 2.2s ease-in-out infinite;
+  box-shadow: 0 0 12px var(--sm-accent-glow);
 }
 
-.btn-row {
-  margin: 24px 8px 16px;
+@keyframes healthMove {
+  0%, 100% { left: -40%; }
+  50% { left: 100%; }
 }
 
-.register-btn {
-  height: 46px;
-  font-size: 16px;
-  letter-spacing: 2px;
-  border-radius: 24px !important;
-}
-
-.link-row {
-  text-align: center;
-  padding: 8px 0;
-}
-
-.link-text {
+.brand-desc {
+  color: rgba(255, 255, 255, 0.8);
   font-size: 13px;
+  margin-top: 22px;
+  line-height: 1.75;
+  max-width: 260px;
+  position: relative;
+  z-index: 1;
+}
+
+.form-side {
+  padding: 44px 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+}
+
+.back-action {
+  position: absolute;
+  top: 24px;
+  left: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--sm-text-muted);
-  vertical-align: middle;
-}
-
-.link-action {
   font-size: 13px;
-  color: var(--sm-primary);
-  font-weight: 600;
-  margin-left: 4px;
   cursor: pointer;
   transition: color 0.2s;
 }
 
+.back-action:hover {
+  color: var(--sm-primary);
+}
+
+.form-title {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--sm-text);
+  margin-bottom: 6px;
+}
+
+.form-subtitle {
+  font-size: 13.5px;
+  color: var(--sm-text-muted);
+  margin-bottom: 26px;
+}
+
+.register-form :deep(.el-input__inner) {
+  height: 44px;
+}
+
+.code-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+
+.code-btn {
+  flex-shrink: 0;
+  height: 44px;
+  min-width: 118px;
+}
+
+.submit-item {
+  margin-top: 8px;
+  margin-bottom: 14px;
+}
+
+.submit-btn {
+  width: 100%;
+  height: 46px;
+  font-size: 15px;
+  letter-spacing: 2px;
+}
+
+.link-row {
+  text-align: center;
+  font-size: 13.5px;
+}
+
+.link-text {
+  color: var(--sm-text-muted);
+}
+
+.link-action {
+  color: var(--sm-primary);
+  font-weight: 600;
+  margin-left: 6px;
+  cursor: pointer;
+}
+
 .link-action:hover {
-  color: var(--sm-accent);
+  color: var(--sm-accent-deep);
+}
+
+@media (max-width: 780px) {
+  .register-panel {
+    grid-template-columns: 1fr;
+  }
+  .brand-side {
+    padding: 32px 24px;
+  }
+  .form-side {
+    padding: 56px 24px 32px;
+  }
 }
 </style>

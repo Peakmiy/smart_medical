@@ -1,18 +1,31 @@
 package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.example.smart_medical_system.client.LlmClient;
+import com.example.smart_medical_system.common.BusinessException;
+import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.RedisContents;
 import com.example.smart_medical_system.dto.AiTriageRequest;
 import com.example.smart_medical_system.entity.AiDiagnosis;
 import com.example.smart_medical_system.entity.AiDiagnosisSession;
+import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.mapper.AiDiagnosisMapper;
 import com.example.smart_medical_system.mapper.AiDiagnosisSessionMapper;
 import com.example.smart_medical_system.service.AiService;
+import com.example.smart_medical_system.service.DepartmentCacheService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +35,24 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AiServiceImpl implements AiService {
+    private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT = new DefaultRedisScript<>(
+            "local count = redis.call('INCR', KEYS[1]) " +
+            "if count == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end " +
+            "return count",
+            Long.class
+    );
+
     private final AiDiagnosisMapper aiDiagnosisMapper;
     private final AiDiagnosisSessionMapper aiDiagnosisSessionMapper;
+    private final DepartmentCacheService departmentCacheService;
+    private final StringRedisTemplate stringRedisTemplate;
     private final LlmClient llmClient;
+
+    @Value("${ai.rate-limit.window-seconds:60}")
+    private long rateLimitWindowSeconds;
+
+    @Value("${ai.rate-limit.max-requests:8}")
+    private long rateLimitMaxRequests;
 
     // ---------- 会话管理 ----------
 
@@ -77,19 +105,34 @@ public class AiServiceImpl implements AiService {
 
     /** 删除单个会话及其所有消息 */
     @Override
+    @Transactional
     public boolean deleteSession(Long sessionId, Long patientId) {
-        aiDiagnosisMapper.delete(
-                new LambdaQueryWrapper<AiDiagnosis>()
-                        .eq(AiDiagnosis::getSessionId, sessionId));
+        AiDiagnosisSession session = aiDiagnosisSessionMapper.selectOne(
+                new LambdaQueryWrapper<AiDiagnosisSession>()
+                        .eq(AiDiagnosisSession::getId, sessionId)
+                        .eq(AiDiagnosisSession::getPatientId, patientId)
+                        .last("LIMIT 1"));
+        if (session == null) {
+            return false;
+        }
         int rows = aiDiagnosisSessionMapper.delete(
                 new LambdaQueryWrapper<AiDiagnosisSession>()
                         .eq(AiDiagnosisSession::getId, sessionId)
                         .eq(AiDiagnosisSession::getPatientId, patientId));
-        return rows > 0;
+        if (rows <= 0) {
+            return false;
+        }
+        aiDiagnosisMapper.delete(
+                new LambdaQueryWrapper<AiDiagnosis>()
+                        .eq(AiDiagnosis::getSessionId, sessionId)
+                        .eq(AiDiagnosis::getPatientId, patientId));
+        llmClient.deleteThread(session.getThreadId());
+        return true;
     }
 
     /** 清空当前患者的所有会话及其消息 */
     @Override
+    @Transactional
     public void clearSessions(Long patientId) {
         List<AiDiagnosisSession> sessions = aiDiagnosisSessionMapper.selectList(
                 new LambdaQueryWrapper<AiDiagnosisSession>()
@@ -97,11 +140,16 @@ public class AiServiceImpl implements AiService {
         if (!sessions.isEmpty()) {
             List<Long> ids = sessions.stream().map(AiDiagnosisSession::getId).toList();
             aiDiagnosisMapper.delete(
-                    new LambdaQueryWrapper<AiDiagnosis>().in(AiDiagnosis::getSessionId, ids));
+                    new LambdaQueryWrapper<AiDiagnosis>()
+                            .in(AiDiagnosis::getSessionId, ids)
+                            .eq(AiDiagnosis::getPatientId, patientId));
         }
         aiDiagnosisSessionMapper.delete(
                 new LambdaQueryWrapper<AiDiagnosisSession>()
                         .eq(AiDiagnosisSession::getPatientId, patientId));
+        for (AiDiagnosisSession s : sessions) {
+            llmClient.deleteThread(s.getThreadId());
+        }
     }
 
     // ---------- 导诊 ----------
@@ -109,8 +157,10 @@ public class AiServiceImpl implements AiService {
     /** 同步导诊（非流式） */
     @Override
     public Map<String, Object> triage(Long patientId, AiTriageRequest req) {
+        checkTriageRateLimit(patientId);
         SessionRef ref = resolveSession(patientId, req.getSessionId());
-        String aiContent = llmClient.chat(req.getSymptoms(), ref.session().getThreadId());
+        List<Department> departments = departmentCacheService.getAllDepartments();
+        String aiContent = llmClient.chat(req.getSymptoms(), ref.session().getThreadId(), departments, patientId);
         saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -123,12 +173,39 @@ public class AiServiceImpl implements AiService {
     /** 流式导诊（SSE） */
     @Override
     public void triageStream(Long patientId, AiTriageRequest req, HttpServletResponse response) {
+        checkTriageRateLimit(patientId);
         SessionRef ref = resolveSession(patientId, req.getSessionId());
-        String aiContent = llmClient.chatStream(req.getSymptoms(), ref.session().getThreadId(), response);
+        List<Department> departments = departmentCacheService.getAllDepartments();
+        String aiContent = llmClient.chatStream(req.getSymptoms(), ref.session().getThreadId(), departments, patientId, response);
         saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent);
     }
 
     // ---------- 内部 ----------
+
+    /** 基于 Redis 原子计数对单个患者的 AI 导诊请求限流（Redis 异常时降级放行） */
+    private void checkTriageRateLimit(Long patientId) {
+        if (patientId == null || rateLimitMaxRequests <= 0 || rateLimitWindowSeconds <= 0) {
+            return;
+        }
+        String key = RedisContents.AI_TRIAGE_RATE_LIMIT_KEY + patientId;
+        Long count;
+        try {
+            count = stringRedisTemplate.execute(
+                    RATE_LIMIT_SCRIPT,
+                    Collections.singletonList(key),
+                    String.valueOf(rateLimitWindowSeconds)
+            );
+        } catch (Exception e) {
+            log.warn("AI 导诊限流读取 Redis 失败，已降级放行: patientId={}, err={}", patientId, e.getMessage());
+            return;
+        }
+        if (count != null && count > rateLimitMaxRequests) {
+            throw new BusinessException(
+                    ErrorCode.TOO_MANY_REQUESTS,
+                    "AI 导诊请求过于频繁，请稍后再试（每 " + rateLimitWindowSeconds + " 秒最多 " + rateLimitMaxRequests + " 次）"
+            );
+        }
+    }
 
     /** 解析出本次请求应使用的会话：传了 sessionId 则复用，否则新建 */
     private SessionRef resolveSession(Long patientId, Long sessionId) {
@@ -139,7 +216,7 @@ public class AiServiceImpl implements AiService {
                             .eq(AiDiagnosisSession::getPatientId, patientId)
                             .last("LIMIT 1"));
             if (s == null) {
-                throw new IllegalArgumentException("会话不存在或无权访问");
+                throw new BusinessException(ErrorCode.NOT_FOUND, "会话不存在或无权访问");
             }
             return new SessionRef(s);
         }
@@ -156,14 +233,17 @@ public class AiServiceImpl implements AiService {
         record.setAiResponse(aiContent);
         aiDiagnosisMapper.insert(record);
 
-        // 首条消息时把标题设为症状摘要
+        String title = symptoms == null ? "新对话"
+                : (symptoms.length() > 30 ? symptoms.substring(0, 30) + "..." : symptoms);
+        LambdaUpdateWrapper<AiDiagnosisSession> uw = new LambdaUpdateWrapper<AiDiagnosisSession>()
+                .eq(AiDiagnosisSession::getId, session.getId())
+                .eq(AiDiagnosisSession::getPatientId, patientId)
+                .setSql("message_count = COALESCE(message_count, 0) + 1")
+                .set(AiDiagnosisSession::getUpdateTime, LocalDateTime.now());
         if (session.getMessageCount() == null || session.getMessageCount() == 0) {
-            String title = symptoms == null ? "新对话"
-                    : (symptoms.length() > 30 ? symptoms.substring(0, 30) + "..." : symptoms);
-            session.setTitle(title);
+            uw.set(AiDiagnosisSession::getTitle, title);
         }
-        session.setMessageCount((session.getMessageCount() == null ? 0 : session.getMessageCount()) + 1);
-        aiDiagnosisSessionMapper.updateById(session);
+        aiDiagnosisSessionMapper.update(null, uw);
     }
 
     private record SessionRef(AiDiagnosisSession session) {}

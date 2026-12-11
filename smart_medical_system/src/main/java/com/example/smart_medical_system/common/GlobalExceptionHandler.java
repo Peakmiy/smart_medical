@@ -1,5 +1,8 @@
 package com.example.smart_medical_system.common;
 
+import cn.dev33.satoken.exception.NotLoginException;
+import cn.dev33.satoken.exception.NotPermissionException;
+import cn.dev33.satoken.exception.NotRoleException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -11,9 +14,6 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -42,26 +42,30 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Spring Security：权限不足
+     * Sa-Token：未登录 / Token 过期 / 被踢下线（返回标准 HTTP 401）
      */
-    @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<Result<?>> handleAccessDeniedException(AccessDeniedException e, HttpServletRequest request) {
-        log.warn("[AccessDeniedException] uri={} | message={}", request.getRequestURI(), e.getMessage());
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(Result.fail(ErrorCode.FORBIDDEN.getCode(), ErrorCode.FORBIDDEN.getMessage()));
+    @ExceptionHandler(NotLoginException.class)
+    public ResponseEntity<Result<?>> handleNotLoginException(NotLoginException e, HttpServletRequest request) {
+        log.warn("[NotLoginException] uri={} | type={} | message={}",
+                request.getRequestURI(), e.getType(), e.getMessage());
+        String msg = switch (e.getType()) {
+            case NotLoginException.TOKEN_TIMEOUT, NotLoginException.TOKEN_FREEZE -> "登录已过期，请重新登录";
+            case NotLoginException.BE_REPLACED -> "账号已在其他设备登录，请重新登录";
+            case NotLoginException.KICK_OUT -> "账号已被强制下线，请重新登录";
+            default -> ErrorCode.UNAUTHORIZED.getMessage();
+        };
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Result.fail(ErrorCode.UNAUTHORIZED.getCode(), msg));
     }
 
     /**
-     * Spring Security：认证失败（包括 BadCredentialsException 子类）
+     * Sa-Token：角色或权限不足（返回标准 HTTP 403）
      */
-    @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<Result<?>> handleAuthenticationException(AuthenticationException e, HttpServletRequest request) {
-        log.warn("[AuthenticationException] uri={} | message={}", request.getRequestURI(), e.getMessage());
-        String msg = e instanceof BadCredentialsException
-                ? ErrorCode.INVALID_CREDENTIALS.getMessage()
-                : ErrorCode.UNAUTHORIZED.getMessage();
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(Result.fail(ErrorCode.UNAUTHORIZED.getCode(), msg));
+    @ExceptionHandler({NotRoleException.class, NotPermissionException.class})
+    public ResponseEntity<Result<?>> handleForbiddenException(Exception e, HttpServletRequest request) {
+        log.warn("[ForbiddenException] uri={} | message={}", request.getRequestURI(), e.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Result.fail(ErrorCode.FORBIDDEN.getCode(), ErrorCode.FORBIDDEN.getMessage()));
     }
 
     /**

@@ -18,6 +18,7 @@ import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentService;
+import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,64 +38,100 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final DoctorMapper doctorMapper;
     private final DepartmentMapper departmentMapper;
     private final ConsultationMapper consultationMapper;
+    private final ScheduleCacheService scheduleCacheService;
 
     @Override
     @Transactional
     public Appointment create(Long patientId, AppointmentCreateRequest req) {
         Schedule schedule = scheduleMapper.selectById(req.getScheduleId());
-        if (schedule == null || schedule.getStatus() == 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "号源不可用");
-        if (schedule.getReservedCount() >= schedule.getMaxPatients())
-            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "该时段号源已满");
+        if (schedule == null || !Integer.valueOf(1).equals(schedule.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "号源不可用或已停诊");
+        }
+        if (schedule.getScheduleDate() != null && schedule.getScheduleDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "不能预约已过期的排班");
+        }
+        Doctor doctor = doctorMapper.selectById(schedule.getDoctorId());
+        if (doctor == null || !Integer.valueOf(1).equals(doctor.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该医生当前不可预约");
+        }
+        // 防止同一患者重复预约同一排班
+        Long dupCount = appointmentMapper.selectCount(new LambdaQueryWrapper<Appointment>()
+                .eq(Appointment::getPatientId, patientId)
+                .eq(Appointment::getScheduleId, schedule.getId())
+                .ne(Appointment::getStatus, "CANCELLED"));
+        if (dupCount != null && dupCount > 0) {
+            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您已预约该时段，请勿重复挂号");
+        }
 
-        Appointment appt = new Appointment();
-        appt.setPatientId(patientId);
-        appt.setDoctorId(req.getDoctorId());
-        appt.setScheduleId(req.getScheduleId());
-        appt.setAppointmentDate(LocalDate.parse(req.getAppointmentDate()));
-        appt.setPeriod(req.getPeriod());
-        appt.setStatus("UNPAID");
-        appointmentMapper.insert(appt);
-
-        // 数据库乐观锁：原子递增已预约数，只有在有剩余号源时才成功
+        // 先原子扣减号源（直接获取行排他锁，避免先插外键子表再更新父表引发 InnoDB 锁升级死锁）
         int rows = scheduleMapper.update(null, new LambdaUpdateWrapper<Schedule>()
-                .eq(Schedule::getId, req.getScheduleId())
+                .eq(Schedule::getId, schedule.getId())
                 .eq(Schedule::getStatus, 1)
-                .lt(Schedule::getReservedCount, schedule.getMaxPatients())
-                .setSql("reserved_count = reserved_count + 1"));
+                .apply("reserved_count < max_patients")
+                .setSql("reserved_count = reserved_count + 1, update_time = NOW()"));
         if (rows == 0) {
-            // 库存不足，回滚事务（ appointments 表也不会保留脏数据）
             throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "该时段号源已满");
         }
+
+        // 以服务端排班记录为准写入预约，防止客户端篡改医生/日期/时段
+        Appointment appt = new Appointment();
+        appt.setPatientId(patientId);
+        appt.setDoctorId(schedule.getDoctorId());
+        appt.setScheduleId(schedule.getId());
+        appt.setAppointmentDate(schedule.getScheduleDate());
+        appt.setPeriod(schedule.getPeriod());
+        appt.setStatus("UNPAID");
+        appointmentMapper.insert(appt);
+        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
 
         return appt;
     }
 
     @Override
+    @Transactional
     public void pay(Long appointmentId, Long patientId) {
         Appointment appt = appointmentMapper.selectById(appointmentId);
-        if (appt == null || !appt.getPatientId().equals(patientId))
+        if (appt == null || !appt.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
-        if (!"UNPAID".equals(appt.getStatus()))
+        }
+        int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                .eq(Appointment::getId, appointmentId)
+                .eq(Appointment::getPatientId, patientId)
+                .eq(Appointment::getStatus, "UNPAID")
+                .set(Appointment::getStatus, "PAID")
+                .set(Appointment::getPayTime, LocalDateTime.now())
+                .set(Appointment::getUpdateTime, LocalDateTime.now()));
+        if (rows == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可支付");
-        appt.setStatus("PAID");
-        appt.setPayTime(LocalDateTime.now());
-        appointmentMapper.updateById(appt);
+        }
     }
 
     @Override
+    @Transactional
     public void cancel(Long appointmentId, Long patientId) {
         Appointment appt = appointmentMapper.selectById(appointmentId);
-        if (appt == null || !appt.getPatientId().equals(patientId))
+        if (appt == null || !appt.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
-        if ("COMPLETED".equals(appt.getStatus()) || "CANCELLED".equals(appt.getStatus()))
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已完成或已取消的预约无法再次取消");
-        appt.setStatus("CANCELLED");
-        appointmentMapper.updateById(appt);
-        Schedule schedule = scheduleMapper.selectById(appt.getScheduleId());
-        if (schedule != null && schedule.getReservedCount() > 0) {
-            schedule.setReservedCount(schedule.getReservedCount() - 1);
-            scheduleMapper.updateById(schedule);
+        }
+        if (!"UNPAID".equals(appt.getStatus()) && !"PAID".equals(appt.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "就诊中、已完成或已取消的预约无法取消");
+        }
+        // 原子条件更新，防止并发重复取消导致多次退号
+        int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                .eq(Appointment::getId, appointmentId)
+                .eq(Appointment::getPatientId, patientId)
+                .in(Appointment::getStatus, List.of("UNPAID", "PAID"))
+                .set(Appointment::getStatus, "CANCELLED")
+                .set(Appointment::getUpdateTime, LocalDateTime.now()));
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可取消");
+        }
+        if (appt.getScheduleId() != null) {
+            scheduleMapper.update(null, new LambdaUpdateWrapper<Schedule>()
+                    .eq(Schedule::getId, appt.getScheduleId())
+                    .gt(Schedule::getReservedCount, 0)
+                    .setSql("reserved_count = reserved_count - 1, update_time = NOW()"));
+            scheduleCacheService.evict(appt.getDoctorId(), appt.getAppointmentDate());
         }
     }
 
@@ -102,7 +139,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     public Page<Appointment> listByPatient(Long patientId, String status, int page, int size) {
         LambdaQueryWrapper<Appointment> qw = new LambdaQueryWrapper<>();
         qw.eq(Appointment::getPatientId, patientId);
-        if (status != null && !status.isBlank()) qw.eq(Appointment::getStatus, status);
+        applyStatusFilter(qw, status);
         qw.orderByDesc(Appointment::getCreateTime);
         return appointmentMapper.selectPage(new Page<>(page, size), qw);
     }
@@ -141,7 +178,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     public Page<Appointment> listByDoctor(Long doctorId, String status, int page, int size) {
         LambdaQueryWrapper<Appointment> qw = new LambdaQueryWrapper<>();
         qw.eq(Appointment::getDoctorId, doctorId);
-        if (status != null && !status.isBlank()) qw.eq(Appointment::getStatus, status);
+        applyStatusFilter(qw, status);
         qw.orderByDesc(Appointment::getCreateTime);
         return appointmentMapper.selectPage(new Page<>(page, size), qw);
     }
@@ -150,24 +187,70 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Transactional
     public void confirmAppointment(Long appointmentId, Long doctorId) {
         Appointment appt = appointmentMapper.selectById(appointmentId);
-        if (appt == null || !appt.getDoctorId().equals(doctorId))
+        if (appt == null || !appt.getDoctorId().equals(doctorId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
-        if (!"PAID".equals(appt.getStatus()))
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "预约需先支付");
-        appt.setStatus("IN_PROGRESS");
-        appointmentMapper.updateById(appt);
+        }
+        int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                .eq(Appointment::getId, appointmentId)
+                .eq(Appointment::getDoctorId, doctorId)
+                .eq(Appointment::getStatus, "PAID")
+                .set(Appointment::getStatus, "IN_PROGRESS")
+                .set(Appointment::getUpdateTime, LocalDateTime.now()));
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可接诊，需先完成支付");
+        }
 
-        Consultation c = new Consultation();
-        c.setAppointmentId(appointmentId);
-        c.setPatientId(appt.getPatientId());
-        c.setDoctorId(doctorId);
-        c.setStatus("IN_PROGRESS");
-        c.setStartTime(LocalDateTime.now());
-        consultationMapper.insert(c);
+        Long existing = consultationMapper.selectCount(new LambdaQueryWrapper<Consultation>()
+                .eq(Consultation::getAppointmentId, appointmentId));
+        if (existing == null || existing == 0) {
+            Consultation c = new Consultation();
+            c.setAppointmentId(appointmentId);
+            c.setPatientId(appt.getPatientId());
+            c.setDoctorId(doctorId);
+            c.setStatus("IN_PROGRESS");
+            c.setStartTime(LocalDateTime.now());
+            consultationMapper.insert(c);
+        }
     }
 
     @Override
     public Appointment getById(Long id) {
         return appointmentMapper.selectById(id);
+    }
+
+    @Override
+    public AppointmentVO getDetailById(Long id, Long currentUserId, String currentRole) {
+        Appointment appt = appointmentMapper.selectById(id);
+        if (appt == null) {
+            throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
+        }
+        boolean authorized =
+                ("PATIENT".equals(currentRole) && appt.getPatientId().equals(currentUserId))
+                || ("DOCTOR".equals(currentRole) && appt.getDoctorId().equals(currentUserId));
+        if (!authorized) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权限查看该预约记录");
+        }
+        Doctor doc = doctorMapper.selectById(appt.getDoctorId());
+        String dName = doc == null ? null : doc.getName();
+        String title = doc == null ? null : doc.getTitle();
+        String deptName = null;
+        if (doc != null && doc.getDeptId() != null) {
+            Department dept = departmentMapper.selectById(doc.getDeptId());
+            if (dept != null) deptName = dept.getName();
+        }
+        return AppointmentVO.from(appt, dName, title, deptName);
+    }
+
+    private void applyStatusFilter(LambdaQueryWrapper<Appointment> qw, String status) {
+        if (status == null || status.isBlank()) return;
+        List<String> list = java.util.Arrays.stream(status.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toList());
+        if (list.size() == 1) {
+            qw.eq(Appointment::getStatus, list.get(0));
+        } else if (list.size() > 1) {
+            qw.in(Appointment::getStatus, list);
+        }
     }
 }

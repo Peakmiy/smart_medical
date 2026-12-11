@@ -7,7 +7,7 @@ import java.util.List;
 
 public interface PrescriptionService {
 
-    Prescription create(PrescriptionRequest req);
+    Prescription create(Long doctorId, PrescriptionRequest req);
 
-    List<Prescription> getByRecordId(Long recordId);
+    List<Prescription> getByRecordId(Long recordId, Long currentUserId, String currentRole);
 }

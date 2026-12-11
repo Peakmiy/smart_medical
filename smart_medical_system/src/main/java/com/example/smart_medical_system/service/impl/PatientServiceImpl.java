@@ -1,16 +1,15 @@
 package com.example.smart_medical_system.service.impl;
 
-import ch.qos.logback.core.testUtil.RandomUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
-import com.example.smart_medical_system.config.JwtUtils;
+import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.LoginRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
-import com.example.smart_medical_system.dto.SendCodeRequest;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.PatientService;
@@ -31,25 +30,25 @@ import static com.example.smart_medical_system.config.RedisContents.LOGIN_CODE_K
 public class PatientServiceImpl implements PatientService {
     private final PatientMapper patientMapper;
     private final PasswordEncoder passwordEncoder;
-    private final JwtUtils jwtUtils;
     private final RedisTemplate<String, Object> redisTemplate;
 
     @Override
     public void sendCode(String phone) {
-        String key = LOGIN_CODE_KEY + phone;
-        if (Boolean.TRUE.equals(redisTemplate.hasKey(key)))
-            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码发送过于频繁，请稍后再试");
-        String code = String.format("%06d", new Random().nextInt(999999));
-        redisTemplate.opsForValue().set(key, code, Duration.ofMinutes(5));
-        redisTemplate.opsForValue().set(LOGIN_CODE_COOL_DOWN_KEY + phone, "1", Duration.ofSeconds(60));
+        String cooldownKey = LOGIN_CODE_COOL_DOWN_KEY + phone;
+        if (Boolean.TRUE.equals(redisTemplate.hasKey(cooldownKey)))
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码发送过于频繁，请 60 秒后再试");
+        String code = String.format("%06d", new Random().nextInt(1_000_000));
+        redisTemplate.opsForValue().set(LOGIN_CODE_KEY + phone, code, Duration.ofMinutes(5));
+        redisTemplate.opsForValue().set(cooldownKey, "1", Duration.ofSeconds(60));
         System.out.println("=== Verification code for " + phone + ": " + code + " ===");
     }
 
     @Override
     public LoginResponse register(RegisterRequest req) {
         String key = LOGIN_CODE_KEY + req.getPhone();
-        String storedCode = (String) redisTemplate.opsForValue().get(key);
-        if (storedCode == null || !storedCode.equals(req.getCode()))
+        Object raw = redisTemplate.opsForValue().get(key);
+        String storedCode = raw == null ? null : String.valueOf(raw);
+        if (storedCode == null || !storedCode.equals(req.getCode().trim()))
             throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
         Patient exist = patientMapper.selectOne(
                 new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, req.getPhone()));
@@ -60,9 +59,8 @@ public class PatientServiceImpl implements PatientService {
         p.setStatus(1);
         patientMapper.insert(p);
         redisTemplate.delete(key);
-        String token = jwtUtils.generateToken(p.getId(), "PATIENT");
-        String refresh = jwtUtils.generateRefreshToken(p.getId(), "PATIENT");
-        return new LoginResponse(token, refresh, p.getId(), p.getPhone(), "PATIENT");
+        String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
+        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
     }
 
     @Override
@@ -72,24 +70,42 @@ public class PatientServiceImpl implements PatientService {
         if (p == null || !passwordEncoder.matches(req.getPassword(), p.getPassword()))
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         if (p.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
-        String token = jwtUtils.generateToken(p.getId(), "PATIENT");
-        String refresh = jwtUtils.generateRefreshToken(p.getId(), "PATIENT");
-        return new LoginResponse(token, refresh, p.getId(), p.getName() != null ? p.getName() : p.getPhone(), "PATIENT");
+        String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
+        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
     }
 
     @Override
-    public LoginResponse loginByCode(SendCodeRequest req) {
+    public LoginResponse loginByCode(LoginByCodeRequest req) {
         String key = LOGIN_CODE_KEY + req.getPhone();
-        String storedCode = (String) redisTemplate.opsForValue().get(key);
-        if (storedCode == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "请先获取验证码");
+        Object raw = redisTemplate.opsForValue().get(key);
+        String storedCode = raw == null ? null : String.valueOf(raw);
+        if (storedCode == null || !storedCode.equals(req.getCode().trim()))
+            throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
         Patient p = patientMapper.selectOne(
                 new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, req.getPhone()));
         if (p == null) throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
         if (p.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
         redisTemplate.delete(key);
-        String token = jwtUtils.generateToken(p.getId(), "PATIENT");
-        String refresh = jwtUtils.generateRefreshToken(p.getId(), "PATIENT");
-        return new LoginResponse(token, refresh, p.getId(), p.getName() != null ? p.getName() : p.getPhone(), "PATIENT");
+        String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
+        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
+    }
+
+    private String resolveDisplayName(Patient p) {
+        if (p.getName() != null && !p.getName().isBlank()) {
+            return p.getName().trim();
+        }
+        return formatDefaultName(p.getPhone());
+    }
+
+    private String formatDefaultName(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return "患者用户";
+        }
+        String trimmed = phone.trim();
+        if (trimmed.length() >= 7) {
+            return "用户" + trimmed.substring(0, 3) + "****" + trimmed.substring(trimmed.length() - 4);
+        }
+        return "用户" + trimmed;
     }
 
     @Override
@@ -99,6 +115,13 @@ public class PatientServiceImpl implements PatientService {
 
     @Override
     public void updateProfile(Long patientId, Patient update) {
+        if (update.getName() != null) {
+            String trimmedName = update.getName().trim();
+            if (trimmedName.isEmpty()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "真实姓名不能为空");
+            }
+            update.setName(trimmedName);
+        }
         update.setId(patientId);
         update.setPhone(null);
         update.setPassword(null);
@@ -112,6 +135,7 @@ public class PatientServiceImpl implements PatientService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "原密码错误");
         p.setPassword(passwordEncoder.encode(req.getNewPassword()));
         patientMapper.updateById(p);
+        AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, patientId);
     }
 
     @Override

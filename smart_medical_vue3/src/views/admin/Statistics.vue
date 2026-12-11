@@ -24,3 +24,9 @@ onMounted(async()=>{
     }
 })
 </script>
+
+<style scoped>
+h2 {
+  margin-bottom: 16px;
+}
+</style>

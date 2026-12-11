@@ -19,6 +19,8 @@ export const adminApi = {
   getSchedules: (params?: any) => api.get('/admin/schedules', { params }),
   addSchedule: (data: any) => api.post('/admin/schedules', data),
   updateSchedule: (id: number, data: any) => api.put(`/admin/schedules/${id}`, data),
+  deleteSchedule: (id: number) => api.delete(`/admin/schedules/${id}`),
+  batchDeleteSchedules: (ids: number[]) => api.post('/admin/schedules/batch-delete', { ids }),
   getAppointmentStats: () => api.get('/admin/statistics/appointments'),
   getAppointmentTrend: () => api.get('/admin/statistics/appointments/trend'),
 }

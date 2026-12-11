@@ -50,19 +50,25 @@
             @current-change="load"
         />
     </div>
-    <el-dialog v-model="showAdd" :title="editing?'编辑医生':'添加医生'" width="500px">
-        <el-form :model="form">
+    <el-dialog v-model="showAdd" :title="editing?'编辑医生':'添加医生'" width="500px" append-to-body>
+        <el-form :model="form" label-width="80px">
             <el-form-item label="姓名">
                 <el-input v-model="form.name"/>
             </el-form-item>
             <el-form-item label="用户名">
                 <el-input v-model="form.username"/>
             </el-form-item>
-            <el-form-item v-if="!editing" label="密码">
-                <el-input v-model="form.password"/>
+            <el-form-item :label="editing ? '新密码' : '密码'">
+                <el-input
+                    v-model="form.password"
+                    type="password"
+                    show-password
+                    autocomplete="new-password"
+                    :placeholder="editing ? '留空则不修改原密码（不少于6位）' : '请设置初始登录密码（不少于6位）'"
+                />
             </el-form-item>
             <el-form-item label="职称">
-                <el-select v-model="form.title">
+                <el-select v-model="form.title" style="width:100%">
                     <el-option v-for="t in DOCTOR_TITLES" :key="t.value" :label="t.label" :value="t.value"/>
                 </el-select>
             </el-form-item>
@@ -90,8 +96,8 @@
             <el-button type="primary" @click="submit">保存</el-button>
         </template>
     </el-dialog>
-    <el-dialog v-model="detailVisible" title="医生详情" width="600px">
-        <div v-if="detailDoctor" v-loading="detailLoading">
+    <el-dialog v-model="detailVisible" title="医生详情" width="600px" append-to-body>
+        <div v-if="detailDoctor">
             <el-descriptions :column="2" border>
                 <el-descriptions-item label="姓名">{{ detailDoctor.name }}</el-descriptions-item>
                 <el-descriptions-item label="职称">{{ detailDoctor.title }}</el-descriptions-item>
@@ -104,31 +110,6 @@
                 <el-descriptions-item label="擅长领域" :span="2">{{ detailDoctor.specialty || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="个人介绍" :span="2">{{ detailDoctor.intro || '-' }}</el-descriptions-item>
             </el-descriptions>
-            <div class="detail-section-header">
-                <h4>排班信息</h4>
-                <el-pagination
-                    v-model:current-page="detailPage"
-                    v-model:page-size="detailPageSize"
-                    :page-sizes="[10, 20, 50]"
-                    :total="detailTotal"
-                    layout="total, prev, pager, next, sizes"
-                    size="small"
-                    @current-change="loadDetailSchedules"
-                    @size-change="loadDetailSchedules"
-                />
-            </div>
-            <el-table :data="detailSchedules" border size="small">
-                <el-table-column prop="scheduleDate" label="日期"/>
-                <el-table-column prop="period" label="时段"/>
-                <el-table-column prop="maxPatients" label="号源数" width="80"/>
-                <el-table-column prop="reservedCount" label="已预约" width="80"/>
-                <el-table-column label="状态" width="80">
-                    <template #default="{row}">
-                        <el-tag :type="row.status===1?'success':'info'" size="small">{{row.status===1?'启用':'停用'}}</el-tag>
-                    </template>
-                </el-table-column>
-            </el-table>
-            <el-empty v-if="!detailLoading && detailSchedules.length===0" description="暂无排班"/>
         </div>
     </el-dialog>
 </div>
@@ -136,8 +117,9 @@
 
 <script setup lang="ts">
 import {ref,onMounted,computed} from "vue";
+import {showApiError} from "@/api";
 import {adminApi} from "@/api/admin";
-import {ElMessage} from "element-plus";
+import {ElMessage, ElMessageBox} from "element-plus";
 import {DOCTOR_TITLES, GENDER_OPTIONS} from "@/constants/doctor";
 import type {Doctor} from "@/types/doctor";
 
@@ -152,12 +134,7 @@ const tableData=ref([]),
     pageSize=ref(10),
     total=ref(0),
     detailVisible=ref(false),
-    detailDoctor=ref<Doctor|null>(null),
-    detailSchedules=ref([]),
-    detailLoading=ref(false),
-    detailPage=ref(1),
-    detailPageSize=ref(10),
-    detailTotal=ref(0);
+    detailDoctor=ref<Doctor|null>(null);
     
 async function loadDepartments(){
     const r=await adminApi.getDepartments({size:100});
@@ -207,42 +184,61 @@ function edit(row:Doctor){
 }
 
 async function submit(){
-    if(editing.value)await adminApi.updateDoctor(editing.value,form.value);
-    else await adminApi.addDoctor(form.value);
-    ElMessage.success('保存成功');
-    showAdd.value=false;
-    editing.value=null;
-    load()
+    if(!form.value.name?.trim() || !form.value.username?.trim()){
+        ElMessage.warning('请填写医生姓名和登录账号');
+        return;
+    }
+    const trimmedPassword = form.value.password?.trim() || '';
+    if(!editing.value && !trimmedPassword){
+        ElMessage.warning('请设置初始登录密码');
+        return;
+    }
+    if(trimmedPassword && trimmedPassword.length < 6){
+        ElMessage.warning('密码长度不能少于 6 位');
+        return;
+    }
+    const payload: Record<string, any> = {
+        ...form.value,
+        name: form.value.name.trim(),
+        username: form.value.username.trim()
+    };
+    if (trimmedPassword) {
+        payload.password = trimmedPassword;
+    } else {
+        delete payload.password;
+    }
+    try {
+        if(editing.value) await adminApi.updateDoctor(editing.value, payload);
+        else await adminApi.addDoctor(payload);
+        ElMessage.success(editing.value && trimmedPassword ? '保存成功，医生密码已更新' : '保存成功');
+        showAdd.value=false;
+        editing.value=null;
+        load()
+    } catch (e: any) {
+        showApiError(e, '保存失败')
+    }
 }
 
 async function toggle(id:number){
-    await adminApi.toggleDoctorStatus(id);
-    ElMessage.success('状态已切换');
-    load()
+    try {
+        await ElMessageBox.confirm('确定切换该医生账号的启用/停用状态吗？', '状态确认', {
+            confirmButtonText: '确认',
+            cancelButtonText: '取消',
+            type: 'warning'
+        })
+        await adminApi.toggleDoctorStatus(id);
+        ElMessage.success('状态已切换');
+        load()
+    } catch (e: any) {
+        if (e !== 'cancel' && e !== 'close') {
+            showApiError(e, '操作失败')
+        }
+    }
 }
 
-async function showDetail(row:Doctor){
+function showDetail(row:Doctor){
     detailDoctor.value=row;
     detailVisible.value=true;
-    detailPage.value=1;
-    detailPageSize.value=10;
-    await loadDetailSchedules();
-}
-
-async function loadDetailSchedules(){
-    if(!detailDoctor.value) return;
-    detailLoading.value=true;
-    try{
-        const r=await adminApi.getSchedules({
-            doctorId: detailDoctor.value.id,
-            page: detailPage.value,
-            size: detailPageSize.value
-        });
-        detailSchedules.value=r.data.records || [];
-        detailTotal.value=r.data.total || 0;
-    }finally{
-        detailLoading.value=false
-    }
 }
 onMounted(()=>{
     load();
@@ -252,6 +248,9 @@ onMounted(()=>{
 </script>
 
 <style scoped>
+h2 {
+  margin-bottom: 16px;
+}
 .toolbar {
   display: flex;
   align-items: center;
@@ -262,14 +261,5 @@ onMounted(()=>{
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
-}
-.detail-section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 16px 0 8px;
-}
-.detail-section-header h4 {
-  margin: 0;
 }
 </style>

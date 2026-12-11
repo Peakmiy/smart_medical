@@ -1,95 +1,158 @@
 <template>
-<div class="login-page sm-bg-gradient">
-  <div class="sm-bg-grid"></div>
-  <div class="sm-bg-pulse"></div>
+  <div class="login-page sm-bg-gradient">
+    <div class="sm-bg-grid"></div>
+    <div class="sm-bg-pulse"></div>
 
-  <div class="login-header sm-fade-up">
-    <div class="logo-ring sm-heartbeat">
-      <img class="logo" src="@/assets/logo.jpg" alt="logo"/>
-    </div>
-    <h1 class="title">智慧医疗</h1>
-    <p class="subtitle">SMART MEDICAL · 用户登录</p>
-    <div class="health-bar">
-      <div class="health-pulse"></div>
-    </div>
-  </div>
-
-  <div class="form-box sm-fade-up sm-delay-2">
-    <div class="welcome-text">
-      <h2>欢迎回来</h2>
-      <p>请登录您的账号以继续预约与问诊</p>
-    </div>
-
-    <van-form @submit="onLogin">
-      <van-cell-group inset class="login-fields">
-        <van-field
-          v-model="phone"
-          name="phone"
-          placeholder="请输入手机号"
-          :rules="[{required:true,message:'请输入手机号'}]"
-          left-icon="phone-o"
-          class="login-field"
-        />
-        <van-field
-          v-model="password"
-          name="password"
-          placeholder="请输入密码"
-          type="password"
-          :rules="[{required:true,message:'请输入密码'}]"
-          left-icon="lock"
-          class="login-field"
-        />
-      </van-cell-group>
-
-      <div class="btn-row">
-        <van-button round block type="primary" native-type="submit" :loading="loading" class="login-btn">
-          登 录
-        </van-button>
-      </div>
-
-      <div class="link-row">
-        <span class="link-text">还没有账号？</span>
-        <span class="link-action" @click="$router.push('/patient/register')">注册新账号</span>
-      </div>
-
-      <div class="sm-divider"></div>
-
-      <div class="role-btns">
-        <div class="role-card" @click="$router.push('/doctor/login')">
-          <span class="role-icon">👨‍⚕️</span>
-          <span class="role-label">医生入口</span>
+    <div class="login-panel sm-fade-up">
+      <div class="brand-side">
+        <div class="logo-ring sm-heartbeat">
+          <img class="logo" src="@/assets/logo.jpg" alt="智慧医疗" />
         </div>
-        <div class="role-card" @click="$router.push('/admin/login')">
-          <span class="role-icon">🛡️</span>
-          <span class="role-label">管理后台</span>
+        <h1 class="brand-title">智慧医疗</h1>
+        <p class="brand-subtitle">SMART MEDICAL · 患者服务门户</p>
+        <div class="health-bar"><div class="health-pulse"></div></div>
+        <p class="brand-desc">AI 智能导诊、在线预约挂号与实时图文问诊，打造便捷可信赖的数字化就医体验</p>
+        <div class="brand-highlights">
+          <div class="highlight-item">
+            <span class="dot"></span>
+            <span>AI 智能症状分析与科室推荐</span>
+          </div>
+          <div class="highlight-item">
+            <span class="dot"></span>
+            <span>多科室实时排班在线挂号</span>
+          </div>
+          <div class="highlight-item">
+            <span class="dot"></span>
+            <span>医患实时问诊与电子病历处方</span>
+          </div>
         </div>
       </div>
-    </van-form>
+
+      <div class="form-side">
+        <div class="form-head">
+          <span class="portal-pill">患者登录</span>
+          <h2 class="form-title">欢迎回来</h2>
+          <p class="form-subtitle">请使用手机号登录您的患者账号</p>
+        </div>
+
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          class="login-form"
+          @submit.prevent="onLogin"
+        >
+          <el-form-item prop="phone">
+            <el-input
+              v-model="form.phone"
+              placeholder="请输入手机号"
+              size="large"
+              clearable
+            >
+              <template #prefix><el-icon><Iphone /></el-icon></template>
+            </el-input>
+          </el-form-item>
+
+          <el-form-item prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              placeholder="请输入密码"
+              show-password
+              size="large"
+            >
+              <template #prefix><el-icon><Lock /></el-icon></template>
+            </el-input>
+          </el-form-item>
+
+          <el-form-item class="submit-item">
+            <el-button
+              type="primary"
+              size="large"
+              class="submit-btn"
+              native-type="submit"
+              :loading="loading"
+            >
+              登 录
+            </el-button>
+          </el-form-item>
+        </el-form>
+
+        <div class="link-row">
+          <span class="link-text">还没有患者账号？</span>
+          <span class="link-action" @click="router.push('/patient/register')">立即注册新账号</span>
+        </div>
+
+        <div class="role-divider">
+          <span>其他身份入口</span>
+        </div>
+
+        <div class="role-btns">
+          <div class="role-card" @click="router.push('/doctor/login')">
+            <div class="role-icon doctor">
+              <el-icon><UserFilled /></el-icon>
+            </div>
+            <div class="role-text">
+              <div class="role-label">医生工作台</div>
+              <div class="role-sub">接诊与病历管理</div>
+            </div>
+            <el-icon class="role-arrow"><ArrowRight /></el-icon>
+          </div>
+          <div class="role-card" @click="router.push('/admin/login')">
+            <div class="role-icon admin">
+              <el-icon><Setting /></el-icon>
+            </div>
+            <div class="role-text">
+              <div class="role-label">管理后台</div>
+              <div class="role-sub">医院运营与统计</div>
+            </div>
+            <el-icon class="role-arrow"><ArrowRight /></el-icon>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
-</div>
 </template>
 
 <script setup lang="ts">
-import {ref} from 'vue'
-import {patientApi} from '@/api/patient'
-import {useUserStore} from '@/stores/user'
-import {useRouter} from 'vue-router'
-import {showToast} from 'vant'
+import { ref, reactive } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { Iphone, Lock, UserFilled, Setting, ArrowRight } from '@element-plus/icons-vue'
+import { showApiError } from '@/api'
+import { patientApi } from '@/api/patient'
+import { useUserStore } from '@/stores/user'
 
-const phone=ref(''), password=ref(''), loading=ref(false)
-const store=useUserStore(), router=useRouter()
+const router = useRouter()
+const store = useUserStore()
+const formRef = ref<FormInstance>()
+const loading = ref(false)
 
-async function onLogin(){
-  loading.value=true
-  try{
-    const res=await patientApi.login({phone: phone.value,password: password.value})
+const form = reactive({
+  phone: '',
+  password: ''
+})
+
+const rules: FormRules = {
+  phone: [{ required: true, message: '请输入手机号', trigger: 'blur' }],
+  password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
+}
+
+async function onLogin() {
+  if (!formRef.value) return
+  const valid = await formRef.value.validate().catch(() => false)
+  if (!valid) return
+
+  loading.value = true
+  try {
+    const res = await patientApi.login({ phone: form.phone.trim(), password: form.password })
     store.login(res.data)
-    showToast('登录成功')
+    ElMessage.success('登录成功')
     router.push('/patient/home')
-  }catch(e:any){
-    showToast(e.response?.data?.message || '登录失败')
-  }finally{
-    loading.value=false
+  } catch (e: any) {
+    showApiError(e, '登录失败，请检查账号或密码')
+  } finally {
+    loading.value = false
   }
 }
 </script>
@@ -98,24 +161,60 @@ async function onLogin(){
 .login-page {
   min-height: 100vh;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
   position: relative;
 }
 
-.login-header {
-  text-align: center;
-  padding: 56px 24px 32px;
+.login-panel {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  width: 920px;
+  max-width: 96vw;
+  min-height: 560px;
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(24px);
+  border-radius: var(--sm-radius-xl);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.24);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.5);
   position: relative;
   z-index: 1;
+}
+
+.brand-side {
+  background: linear-gradient(160deg, var(--sm-primary) 0%, var(--sm-primary-dark) 100%);
+  color: #fff;
+  padding: 48px 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.brand-side::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 25% 20%, rgba(0, 212, 170, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 80% 85%, rgba(14, 165, 233, 0.14) 0%, transparent 45%);
+  pointer-events: none;
 }
 
 .logo-ring {
   width: 96px;
   height: 96px;
   border-radius: 50%;
-  margin: 0 auto 16px;
   padding: 4px;
-  background: linear-gradient(135deg, rgba(0, 212, 170, 0.6), rgba(255, 255, 255, 0.2));
+  background: linear-gradient(135deg, rgba(0, 212, 170, 0.65), rgba(255, 255, 255, 0.2));
+  margin-bottom: 18px;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -126,34 +225,36 @@ async function onLogin(){
   height: 84px;
   border-radius: 50%;
   object-fit: cover;
-  border: 3px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  border: 3px solid rgba(255, 255, 255, 0.92);
 }
 
-.title {
+.brand-title {
   color: #fff;
   font-size: 28px;
   font-weight: 700;
-  letter-spacing: 2px;
-  margin: 0;
+  letter-spacing: 3px;
+  position: relative;
+  z-index: 1;
 }
 
-.subtitle {
-  color: rgba(255, 255, 255, 0.75);
+.brand-subtitle {
+  color: rgba(255, 255, 255, 0.72);
   font-size: 12px;
-  letter-spacing: 3px;
-  margin: 8px 0 0;
+  letter-spacing: 2.5px;
+  margin: 8px 0 16px;
   font-family: var(--sm-font-mono);
+  position: relative;
+  z-index: 1;
 }
 
 .health-bar {
-  width: 80px;
+  width: 84px;
   height: 4px;
   background: rgba(255, 255, 255, 0.2);
   border-radius: 2px;
-  margin: 16px auto 0;
   overflow: hidden;
   position: relative;
+  z-index: 1;
 }
 
 .health-pulse {
@@ -164,7 +265,7 @@ async function onLogin(){
   width: 40%;
   background: var(--sm-accent);
   border-radius: 2px;
-  animation: healthMove 2s ease-in-out infinite;
+  animation: healthMove 2.2s ease-in-out infinite;
   box-shadow: 0 0 12px var(--sm-accent-glow);
 }
 
@@ -173,119 +274,217 @@ async function onLogin(){
   50% { left: 100%; }
 }
 
-.form-box {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(20px);
-  border-radius: 28px 28px 0 0;
-  padding: 28px 24px 40px;
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.12);
+.brand-desc {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+  margin-top: 22px;
+  line-height: 1.75;
+  max-width: 280px;
   position: relative;
   z-index: 1;
 }
 
-.welcome-text {
-  text-align: center;
-  margin-bottom: 24px;
+.brand-highlights {
+  margin-top: 28px;
+  width: 100%;
+  max-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  position: relative;
+  z-index: 1;
 }
 
-.welcome-text h2 {
-  font-size: 22px;
+.highlight-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.highlight-item .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sm-accent);
+  box-shadow: 0 0 8px var(--sm-accent-glow);
+  flex-shrink: 0;
+}
+
+.form-side {
+  padding: 44px 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.portal-pill {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sm-primary);
+  background: var(--sm-accent-soft);
+  border: 1px solid rgba(0, 212, 170, 0.3);
+  padding: 3px 12px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+
+.form-title {
+  font-size: 26px;
+  font-weight: 700;
   color: var(--sm-text);
   margin-bottom: 6px;
 }
 
-.welcome-text p {
-  font-size: 13px;
+.form-subtitle {
+  font-size: 13.5px;
   color: var(--sm-text-muted);
+  margin-bottom: 26px;
 }
 
-.login-fields {
-  border: 3px solid var(--sm-border);
-  border-radius: var(--sm-radius-lg);
-  overflow: hidden;
-  box-shadow: var(--sm-shadow-sm);
+.login-form :deep(.el-input__inner) {
+  height: 44px;
 }
 
-.login-field {
-  padding: 15px 0;
+.submit-item {
+  margin-top: 8px;
+  margin-bottom: 14px;
 }
 
-.login-field :deep(.van-field__left-icon) {
-  color: var(--sm-primary);
-  margin-right: 28px;
-}
-
-.btn-row {
-  margin: 24px 8px 16px;
-}
-
-.login-btn {
+.submit-btn {
+  width: 100%;
   height: 46px;
-  font-size: 16px;
-  letter-spacing: 2px;
-  border-radius: 24px !important;
+  font-size: 15px;
+  letter-spacing: 3px;
 }
 
 .link-row {
   text-align: center;
-  padding: 8px 0;
+  font-size: 13.5px;
 }
 
 .link-text {
-  font-size: 13px;
   color: var(--sm-text-muted);
-  vertical-align: middle;
 }
 
 .link-action {
-  font-size: 13px;
   color: var(--sm-primary);
   font-weight: 600;
-  margin-left: 4px;
+  margin-left: 6px;
   cursor: pointer;
   transition: color 0.2s;
 }
 
 .link-action:hover {
-  color: var(--sm-accent);
+  color: var(--sm-accent-deep);
+}
+
+.role-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 26px 0 16px;
+  color: var(--sm-text-muted);
+  font-size: 12px;
+}
+
+.role-divider::before,
+.role-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--sm-border);
 }
 
 .role-btns {
-  display: flex;
-  justify-content: center;
-  gap: 16px;
-  padding: 8px 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
 }
 
 .role-card {
-  flex: 1;
-  max-width: 140px;
-  background: var(--sm-bg);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--sm-surface-muted);
   border: 1px solid var(--sm-border);
   border-radius: var(--sm-radius);
-  padding: 14px 8px;
-  text-align: center;
   cursor: pointer;
-  transition: all 0.25s ease;
+  transition: all 0.2s ease;
 }
 
 .role-card:hover {
   background: var(--sm-sky);
-  border-color: rgba(0, 212, 170, 0.4);
+  border-color: rgba(0, 212, 170, 0.5);
   transform: translateY(-2px);
-  box-shadow: var(--sm-shadow);
+  box-shadow: var(--sm-shadow-sm);
 }
 
 .role-icon {
-  display: block;
-  font-size: 24px;
-  margin-bottom: 6px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.role-icon.doctor {
+  background: #E8F7FA;
+  color: var(--sm-primary);
+}
+
+.role-icon.admin {
+  background: #ECFDF5;
+  color: var(--sm-success);
+}
+
+.role-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .role-label {
-  font-size: 13px;
-  color: var(--sm-text-secondary);
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sm-text);
+}
+
+.role-sub {
+  font-size: 11px;
+  color: var(--sm-text-muted);
+}
+
+.role-arrow {
+  color: var(--sm-text-muted);
+  font-size: 14px;
+}
+
+@media (max-width: 780px) {
+  .login-panel {
+    grid-template-columns: 1fr;
+  }
+  .brand-side {
+    padding: 32px 24px;
+  }
+  .brand-highlights {
+    display: none;
+  }
+  .form-side {
+    padding: 32px 24px;
+  }
+  .role-btns {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -1,19 +1,26 @@
-import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from app.agents.triage_agent import close_resources
 from app.api.v1 import chat
 from app.common.logger import setup_logging
 
 # 初始化日志配置
 setup_logging()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    await close_resources()
+
+
 app = FastAPI(
     title="Smart Medical Agent API",
     description="智能导诊",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan,
 )
 
 # 1. 配置跨域资源共享 (CORS)

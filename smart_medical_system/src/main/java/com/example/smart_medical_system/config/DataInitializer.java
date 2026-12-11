@@ -23,38 +23,46 @@ public class DataInitializer implements CommandLineRunner {
     private final PatientMapper patientMapper;
     private final PasswordEncoder passwordEncoder;
 
+    /** init.sql 中种子数据使用的占位哈希（仅在仍为占位值时初始化，避免重启覆盖真实密码） */
+    private static final String PLACEHOLDER_HASH =
+            "$2a$10$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW";
+
     @Override
     public void run(String... args) {
-        resetAdminPassword();
-        resetDoctorPasswords();
-        resetPatientPasswords();
+        initAdminPasswordIfPlaceholder();
+        initDoctorPasswordsIfPlaceholder();
+        initPatientPasswordsIfPlaceholder();
     }
 
-    private void resetAdminPassword() {
+    private void initAdminPasswordIfPlaceholder() {
         Admin admin = adminMapper.selectOne(
                 new LambdaQueryWrapper<Admin>().eq(Admin::getUsername, "admin"));
-        if (admin != null) {
+        if (admin != null && PLACEHOLDER_HASH.equals(admin.getPassword())) {
             admin.setPassword(passwordEncoder.encode("admin123"));
             adminMapper.updateById(admin);
-            log.info("管理员密码已重置，默认密码: admin123");
+            log.info("初始化默认管理员演示密码完成");
         }
     }
 
-    private void resetDoctorPasswords() {
-        var doctors = doctorMapper.selectList(null);
+    private void initDoctorPasswordsIfPlaceholder() {
+        var doctors = doctorMapper.selectList(
+                new LambdaQueryWrapper<Doctor>().eq(Doctor::getPassword, PLACEHOLDER_HASH));
+        if (doctors.isEmpty()) return;
         for (Doctor d : doctors) {
             d.setPassword(passwordEncoder.encode("doctor123"));
             doctorMapper.updateById(d);
         }
-        log.info("所有医生密码已重置，默认密码: doctor123");
+        log.info("初始化 {} 个默认医生演示密码完成", doctors.size());
     }
 
-    private void resetPatientPasswords() {
-        var patients = patientMapper.selectList(null);
+    private void initPatientPasswordsIfPlaceholder() {
+        var patients = patientMapper.selectList(
+                new LambdaQueryWrapper<Patient>().eq(Patient::getPassword, PLACEHOLDER_HASH));
+        if (patients.isEmpty()) return;
         for (Patient p : patients) {
             p.setPassword(passwordEncoder.encode("123456"));
             patientMapper.updateById(p);
         }
-        log.info("所有患者密码已重置，默认密码: 123456");
+        log.info("初始化 {} 个默认患者演示密码完成", patients.size());
     }
 }

@@ -1,16 +1,20 @@
 package com.example.smart_medical_system.controller;
 
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.Result;
 import com.example.smart_medical_system.dto.*;
 import com.example.smart_medical_system.entity.*;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AdminService;
 import com.example.smart_medical_system.service.DoctorService;
+import com.example.smart_medical_system.service.ScheduleCacheService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.Authentication;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -19,6 +23,7 @@ public class AdminController {
     private final AdminService adminService;
     private final DoctorService doctorService;
     private final ScheduleMapper scheduleMapper;
+    private final ScheduleCacheService scheduleCacheService;
 
     @PostMapping("/login")
     public Result<?> login(@Valid @RequestBody AdminLoginRequest req) {
@@ -114,26 +119,41 @@ public class AdminController {
 
     @GetMapping("/schedules")
     public Result<?> listSchedules(@RequestParam(required = false) Long doctorId,
+                                    @RequestParam(required = false) String doctorName,
+                                    @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate scheduleDate,
                                     @RequestParam(defaultValue = "1") int page,
                                     @RequestParam(defaultValue = "20") int size) {
-        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Schedule> qw =
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<>();
-        if (doctorId != null) qw.eq(Schedule::getDoctorId, doctorId);
-        qw.orderByAsc(Schedule::getScheduleDate);
-        return Result.ok(scheduleMapper.selectPage(new Page<>(page, size), qw));
+        return Result.ok(adminService.listSchedules(doctorId, doctorName, scheduleDate, page, size));
     }
 
     @PostMapping("/schedules")
     public Result<?> addSchedule(@RequestBody Schedule schedule) {
         scheduleMapper.insert(schedule);
+        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
         return Result.ok(schedule);
     }
 
     @PutMapping("/schedules/{id}")
     public Result<?> updateSchedule(@PathVariable Long id, @RequestBody Schedule schedule) {
+        Schedule before = scheduleMapper.selectById(id);
         schedule.setId(id);
         scheduleMapper.updateById(schedule);
+        List<Schedule> affected = new ArrayList<>(2);
+        if (before != null) affected.add(before);
+        affected.add(schedule);
+        scheduleCacheService.evictBatch(affected);
         return Result.ok();
+    }
+
+    @DeleteMapping("/schedules/{id}")
+    public Result<?> deleteSchedule(@PathVariable Long id) {
+        adminService.deleteSchedule(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/schedules/batch-delete")
+    public Result<?> batchDeleteSchedules(@Valid @RequestBody BatchDeleteScheduleRequest req) {
+        return Result.ok(adminService.batchDeleteSchedules(req.getIds()));
     }
 
     @GetMapping("/statistics/appointments")

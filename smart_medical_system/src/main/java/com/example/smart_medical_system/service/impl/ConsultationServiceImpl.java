@@ -1,6 +1,7 @@
 package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
@@ -13,9 +14,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -24,7 +33,10 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final ConsultationMapper consultationMapper;
     private final ChatMessageMapper chatMessageMapper;
     private final AppointmentMapper appointmentMapper;
+    private final PatientMapper patientMapper;
+    private final DoctorMapper doctorMapper;
     private final ConsultationWebSocketHandler wsHandler;
+    private final TransactionTemplate transactionTemplate;
 
     @Override
     public Page<Consultation> listByPatient(Long patientId, int page, int size) {
@@ -36,85 +48,161 @@ public class ConsultationServiceImpl implements ConsultationService {
 
     @Override
     public Page<Consultation> listByDoctor(Long doctorId, int page, int size) {
-        return consultationMapper.selectPage(new Page<>(page, size),
+        Page<Consultation> result = consultationMapper.selectPage(new Page<>(page, size),
                 new LambdaQueryWrapper<Consultation>()
                         .eq(Consultation::getDoctorId, doctorId)
                         .orderByDesc(Consultation::getCreateTime));
+        fillPatientNames(result.getRecords());
+        return result;
     }
 
     @Override
-    public Page<ChatMessage> getMessages(Long consultationId, int page, int size) {
-        return chatMessageMapper.selectPage(new Page<>(page, size),
+    public Page<ChatMessage> getMessages(Long consultationId, Long currentUserId, String currentRole, int page, int size) {
+        verifyParticipant(consultationId, currentUserId, currentRole);
+        Page<ChatMessage> result = chatMessageMapper.selectPage(new Page<>(page, size),
                 new LambdaQueryWrapper<ChatMessage>()
                         .eq(ChatMessage::getConsultationId, consultationId)
                         .orderByAsc(ChatMessage::getSendTime));
+        fillSenderNames(result.getRecords());
+        return result;
     }
 
     @Override
     @Transactional
     public ChatMessage sendMessage(Long consultationId, Long senderId, String senderType, String content) {
+        if (content == null || content.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "消息内容不能为空");
+        }
+        Consultation c = verifyParticipant(consultationId, senderId, senderType);
+        if (!"IN_PROGRESS".equals(c.getStatus())) {
+            throw new BusinessException(ErrorCode.CONSULTATION_FINISHED);
+        }
+
         ChatMessage msg = new ChatMessage();
         msg.setConsultationId(consultationId);
         msg.setSenderType(senderType);
         msg.setSenderId(senderId);
-        msg.setContent(content);
+        msg.setContent(content.trim());
         msg.setSendTime(LocalDateTime.now());
         chatMessageMapper.insert(msg);
-        // 广播给所有连接的 WebSocket 客户端
-        wsHandler.broadcastMessage(msg);
+        msg.setSenderName(resolveSenderName(senderType, senderId));
+
+        // 事务提交后再广播 WebSocket，避免未提交或回滚产生幻读消息
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    wsHandler.broadcastMessage(msg);
+                }
+            });
+        } else {
+            wsHandler.broadcastMessage(msg);
+        }
         return msg;
     }
 
     @Override
+    @Transactional
     public void finishConsultation(Long consultationId, Long doctorId) {
         Consultation c = consultationMapper.selectById(consultationId);
-        if (c == null || !c.getDoctorId().equals(doctorId))
+        if (c == null || !c.getDoctorId().equals(doctorId)) {
             throw new BusinessException(ErrorCode.CONSULTATION_NOT_FOUND);
-        c.setStatus("COMPLETED");
-        c.setEndTime(LocalDateTime.now());
-        consultationMapper.updateById(c);
-        Appointment appt = appointmentMapper.selectById(c.getAppointmentId());
-        if (appt != null) {
-            appt.setStatus("COMPLETED");
-            appointmentMapper.updateById(appt);
+        }
+        if (!"IN_PROGRESS".equals(c.getStatus())) {
+            throw new BusinessException(ErrorCode.CONSULTATION_FINISHED);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int rows = consultationMapper.update(null, new LambdaUpdateWrapper<Consultation>()
+                .eq(Consultation::getId, consultationId)
+                .eq(Consultation::getDoctorId, doctorId)
+                .eq(Consultation::getStatus, "IN_PROGRESS")
+                .set(Consultation::getStatus, "COMPLETED")
+                .set(Consultation::getEndTime, now)
+                .set(Consultation::getUpdateTime, now));
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.CONSULTATION_FINISHED);
+        }
+        if (c.getAppointmentId() != null) {
+            appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                    .eq(Appointment::getId, c.getAppointmentId())
+                    .eq(Appointment::getStatus, "IN_PROGRESS")
+                    .set(Appointment::getStatus, "COMPLETED")
+                    .set(Appointment::getUpdateTime, now));
         }
     }
 
     @Override
     public Consultation getById(Long id) {
-        return consultationMapper.selectById(id);
+        Consultation c = consultationMapper.selectById(id);
+        fillPatientName(c);
+        return c;
     }
 
     @Override
-    @Transactional
-    public synchronized Consultation getOrCreateByAppointmentId(Long appointmentId) {
-        Consultation existing = findByAppointmentId(appointmentId);
-        if (existing != null) {
-            return existing;
-        }
+    public Consultation getOrCreateByAppointmentId(Long appointmentId, Long currentUserId, String currentRole) {
         Appointment appt = appointmentMapper.selectById(appointmentId);
         if (appt == null) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
-        Consultation c = new Consultation();
-        c.setAppointmentId(appointmentId);
-        c.setPatientId(appt.getPatientId());
-        c.setDoctorId(appt.getDoctorId());
-        c.setStatus("IN_PROGRESS");
-        c.setStartTime(LocalDateTime.now());
+        boolean authorized =
+                ("PATIENT".equals(currentRole) && appt.getPatientId().equals(currentUserId))
+                || ("DOCTOR".equals(currentRole) && appt.getDoctorId().equals(currentUserId));
+        if (!authorized) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权限访问该预约的问诊会话");
+        }
+
+        Consultation existing = findByAppointmentId(appointmentId);
+        if (existing != null) {
+            fillPatientName(existing);
+            return existing;
+        }
+
+        if ("UNPAID".equals(appt.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约尚未支付，请先完成支付");
+        }
+        if ("PAID".equals(appt.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "医生尚未确认接诊，请等待医生确认接诊后再进入问诊");
+        }
+        if (!"IN_PROGRESS".equals(appt.getStatus())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可发起问诊");
+        }
+
         try {
-            consultationMapper.insert(c);
+            Consultation created = transactionTemplate.execute(status -> {
+                Consultation c = new Consultation();
+                c.setAppointmentId(appointmentId);
+                c.setPatientId(appt.getPatientId());
+                c.setDoctorId(appt.getDoctorId());
+                c.setStatus("IN_PROGRESS");
+                c.setStartTime(LocalDateTime.now());
+                consultationMapper.insert(c);
+                return c;
+            });
+            fillPatientName(created);
+            return created;
         } catch (DuplicateKeyException e) {
-            // 并发创建时，唯一索引保证只有一条成功；这里取已有记录
+            // 并发创建时，唯一索引保证只有一条成功；在独立新读中查回已提交记录
             log.info("Concurrent consultation creation for appointment {}, reuse existing", appointmentId);
             existing = findByAppointmentId(appointmentId);
             if (existing != null) {
+                fillPatientName(existing);
                 return existing;
             }
             throw new BusinessException(ErrorCode.CONSULTATION_CREATE_FAILED);
         }
-        appt.setStatus("IN_PROGRESS");
-        appointmentMapper.updateById(appt);
+    }
+
+    private Consultation verifyParticipant(Long consultationId, Long userId, String role) {
+        Consultation c = consultationMapper.selectById(consultationId);
+        if (c == null) {
+            throw new BusinessException(ErrorCode.CONSULTATION_NOT_FOUND);
+        }
+        boolean authorized =
+                ("PATIENT".equals(role) && c.getPatientId().equals(userId))
+                || ("DOCTOR".equals(role) && c.getDoctorId().equals(userId));
+        if (!authorized) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权限访问该问诊会话");
+        }
         return c;
     }
 
@@ -124,5 +212,79 @@ public class ConsultationServiceImpl implements ConsultationService {
                         .eq(Consultation::getAppointmentId, appointmentId)
                         .orderByDesc(Consultation::getCreateTime));
         return list.isEmpty() ? null : list.get(0);
+    }
+
+    private void fillPatientName(Consultation c) {
+        if (c == null || c.getPatientId() == null) return;
+        Patient patient = patientMapper.selectById(c.getPatientId());
+        if (patient != null && patient.getName() != null && !patient.getName().isBlank()) {
+            c.setPatientName(patient.getName().trim());
+        }
+    }
+
+    private void fillPatientNames(List<Consultation> list) {
+        if (list == null || list.isEmpty()) return;
+        Set<Long> patientIds = list.stream()
+                .map(Consultation::getPatientId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (patientIds.isEmpty()) return;
+        Map<Long, String> nameMap = patientMapper.selectBatchIds(patientIds).stream()
+                .filter(p -> p.getName() != null && !p.getName().isBlank())
+                .collect(Collectors.toMap(Patient::getId, p -> p.getName().trim(), (a, b) -> a));
+        for (Consultation c : list) {
+            if (c.getPatientId() != null) {
+                c.setPatientName(nameMap.get(c.getPatientId()));
+            }
+        }
+    }
+
+    private void fillSenderNames(List<ChatMessage> messages) {
+        if (messages == null || messages.isEmpty()) return;
+        Set<Long> patientIds = messages.stream()
+                .filter(m -> "PATIENT".equals(m.getSenderType()) && m.getSenderId() != null)
+                .map(ChatMessage::getSenderId)
+                .collect(Collectors.toSet());
+        Set<Long> doctorIds = messages.stream()
+                .filter(m -> "DOCTOR".equals(m.getSenderType()) && m.getSenderId() != null)
+                .map(ChatMessage::getSenderId)
+                .collect(Collectors.toSet());
+
+        Map<Long, String> patientNames = new HashMap<>();
+        if (!patientIds.isEmpty()) {
+            for (Patient p : patientMapper.selectBatchIds(patientIds)) {
+                if (p.getName() != null && !p.getName().isBlank()) {
+                    patientNames.put(p.getId(), p.getName().trim());
+                }
+            }
+        }
+        Map<Long, String> doctorNames = new HashMap<>();
+        if (!doctorIds.isEmpty()) {
+            for (Doctor d : doctorMapper.selectBatchIds(doctorIds)) {
+                if (d.getName() != null && !d.getName().isBlank()) {
+                    doctorNames.put(d.getId(), d.getName().trim());
+                }
+            }
+        }
+        for (ChatMessage m : messages) {
+            if ("PATIENT".equals(m.getSenderType()) && m.getSenderId() != null) {
+                m.setSenderName(patientNames.get(m.getSenderId()));
+            } else if ("DOCTOR".equals(m.getSenderType()) && m.getSenderId() != null) {
+                m.setSenderName(doctorNames.get(m.getSenderId()));
+            }
+        }
+    }
+
+    private String resolveSenderName(String senderType, Long senderId) {
+        if (senderId == null) return null;
+        if ("PATIENT".equals(senderType)) {
+            Patient p = patientMapper.selectById(senderId);
+            return (p != null && p.getName() != null && !p.getName().isBlank()) ? p.getName().trim() : null;
+        }
+        if ("DOCTOR".equals(senderType)) {
+            Doctor d = doctorMapper.selectById(senderId);
+            return (d != null && d.getName() != null && !d.getName().isBlank()) ? d.getName().trim() : null;
+        }
+        return null;
     }
 }

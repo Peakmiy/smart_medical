@@ -64,10 +64,14 @@ router.beforeEach((to, _from, next) => {
 
   console.log(`[RouterGuard] to=${to.path} | expectedRole=${expectedRole} | userRole=${userRole} | hasToken=${isLoggedIn}`)
 
-  // 访问登录/注册页时，只清除当前角色自己的登录态，不影响其他角色
+  // 已登录用户访问当前角色的登录/注册页时，直接跳回对应工作台，避免误清登录态
   if (to.meta.guest && isLoggedIn && userRole === expectedRole) {
-    clearAuthByPath(to.path)
-    return next()
+    const home = expectedRole === 'DOCTOR'
+      ? '/doctor/dashboard'
+      : expectedRole === 'ADMIN'
+        ? '/admin/dashboard'
+        : '/patient/home'
+    return next(home)
   }
 
   // 需要登录的页面

@@ -41,23 +41,31 @@ ai:
   agent:
     base-url: http://localhost:8001
     chat-path: /api/v1/chat/stream
+    internal-token: ${AI_INTERNAL_TOKEN:smart-medical-internal-dev-token}
+  # AI 导诊限流（基于 Redis，按患者维度）
+  rate-limit:
+    window-seconds: 60
+    max-requests: 8
 
-# JWT 配置
-jwt:
-  secret: ZGZzZDU0NjU0NjU0NjU0NjU0NjU0NjU0NjU0
-  # access token 有效期：30 分钟（1800000 毫秒）
-  expiration: 1800000
-  # refresh token 有效期：7 天（604800000 毫秒）
-  refresh-expiration: 604800000
-
-# token配置
-token:
-  # 令牌自定义标识
-  header: Authorization
-  # 令牌密钥
-  secret: abcdefghijklmnopqrstuvwxyz
-  # 令牌有效期（默认30分钟）
-  expireTime: 30
+# Sa-Token 配置（基于 Redis 持久化与活跃自动续期）
+sa-token:
+  # 请求头名称与前缀（与前端 Authorization: Bearer <token> 保持一致）
+  token-name: Authorization
+  token-prefix: Bearer
+  # token 总有效期：7 天（单位：秒）
+  timeout: 604800
+  # token 活跃超时：2 小时无操作过期，有操作自动续期（单位：秒）
+  active-timeout: 7200
+  # 允许同一账号多端并发登录，各端独立 token
+  is-concurrent: true
+  is-share: false
+  # 仅从 Header 读取 token（WebSocket 握手单独从 query ?token= 读取）
+  is-read-body: false
+  is-read-cookie: false
+  # token 风格
+  token-style: uuid
+  # 是否打印操作日志
+  is-log: false
 
 # 日志
 logging:

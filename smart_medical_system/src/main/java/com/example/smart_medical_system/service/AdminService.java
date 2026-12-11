@@ -2,12 +2,15 @@ package com.example.smart_medical_system.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.dto.AdminLoginRequest;
+import com.example.smart_medical_system.dto.AdminScheduleVO;
+import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
 import com.example.smart_medical_system.entity.Patient;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +41,12 @@ public interface AdminService {
     void deleteMedicine(Long id);
 
     Page<Medicine> listMedicines(int page, int size, String keyword);
+
+    Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, int page, int size);
+
+    void deleteSchedule(Long id);
+
+    BatchDeleteScheduleResponse batchDeleteSchedules(List<Long> ids);
 
     Map<String, Object> getAppointmentStats();
 
