@@ -379,7 +379,7 @@ async function send() {
   } catch (e: any) {
     const code = e?.response?.data?.code
     const msg = String(e?.response?.data?.message || '')
-    if (code === 4004 || msg.includes('已结束')) {
+    if (code === 5002 || msg.includes('已结束')) {
       handleConsultationFinished('本次问诊已结束，您可以前往查看电子病历与处方')
     } else {
       showApiError(e, '消息发送失败')

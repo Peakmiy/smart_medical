@@ -5,6 +5,7 @@ import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.LoginRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
+import com.example.smart_medical_system.dto.PatientProfileUpdateRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
 import com.example.smart_medical_system.entity.Patient;
 
@@ -20,7 +21,7 @@ public interface PatientService {
 
     Patient getProfile(Long patientId);
 
-    void updateProfile(Long patientId, Patient update);
+    void updateProfile(Long patientId, PatientProfileUpdateRequest req);
 
     void changePassword(Long patientId, PasswordChangeRequest req);
 

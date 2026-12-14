@@ -3,7 +3,6 @@ package com.example.smart_medical_system.controller;
 import com.example.smart_medical_system.common.Result;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.*;
-import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.MedicineMapper;
@@ -38,13 +37,13 @@ public class DoctorController {
     }
 
     @PutMapping("/profile")
-    public Result<?> updateProfile(@RequestBody Doctor update) {
-        doctorService.updateProfile(AuthContext.getCurrentUserId(), update);
+    public Result<?> updateProfile(@Valid @RequestBody DoctorProfileUpdateRequest req) {
+        doctorService.updateProfile(AuthContext.getCurrentUserId(), req);
         return Result.ok();
     }
 
     @PutMapping("/password")
-    public Result<?> changePassword(@RequestBody PasswordChangeRequest req) {
+    public Result<?> changePassword(@Valid @RequestBody PasswordChangeRequest req) {
         doctorService.changePassword(AuthContext.getCurrentUserId(), req);
         return Result.ok();
     }

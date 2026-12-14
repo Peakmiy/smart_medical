@@ -40,7 +40,8 @@
               <el-input v-model="form.name" placeholder="请输入医生姓名" maxlength="50" />
             </el-form-item>
             <el-form-item label="职称">
-              <el-input v-model="form.title" placeholder="如：主任医师、副主任医师、主治医师" />
+              <el-input :model-value="form.title || '未设置'" disabled />
+              <div class="field-hint">职称由医院管理员统一评定与维护，不支持自行修改</div>
             </el-form-item>
             <el-form-item label="擅长领域">
               <el-input
@@ -224,8 +225,9 @@ async function save() {
   saving.value = true
   try {
     await doctorApi.updateProfile({
-      ...form.value,
-      name: trimmedName
+      name: trimmedName,
+      specialty: form.value.specialty,
+      intro: form.value.intro
     })
     store.setUserName(trimmedName, 'DOCTOR')
     ElMessage.success('个人资料保存成功')
@@ -391,6 +393,13 @@ onMounted(load)
 
 .doc-form {
   max-width: 620px;
+}
+
+.field-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--sm-text-muted);
+  line-height: 1.4;
 }
 
 @media (max-width: 960px) {

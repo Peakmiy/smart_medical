@@ -3,6 +3,7 @@ package com.example.smart_medical_system.service;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.dto.BatchScheduleRequest;
 import com.example.smart_medical_system.dto.DoctorLoginRequest;
+import com.example.smart_medical_system.dto.DoctorProfileUpdateRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.ScheduleRequest;
@@ -17,7 +18,7 @@ public interface DoctorService {
 
     Doctor getProfile(Long doctorId);
 
-    void updateProfile(Long doctorId, Doctor update);
+    void updateProfile(Long doctorId, DoctorProfileUpdateRequest req);
 
     void changePassword(Long doctorId, PasswordChangeRequest req);
 

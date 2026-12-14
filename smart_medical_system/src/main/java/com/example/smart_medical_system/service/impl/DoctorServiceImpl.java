@@ -7,6 +7,7 @@ import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.BatchScheduleRequest;
 import com.example.smart_medical_system.dto.DoctorLoginRequest;
+import com.example.smart_medical_system.dto.DoctorProfileUpdateRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.ScheduleRequest;
@@ -58,18 +59,38 @@ public class DoctorServiceImpl implements DoctorService {
     }
 
     @Override
-    public void updateProfile(Long doctorId, Doctor update) {
-        if (update.getName() != null) {
-            String trimmedName = update.getName().trim();
+    public void updateProfile(Long doctorId, DoctorProfileUpdateRequest req) {
+        if (req == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
+        }
+        Doctor existing = doctorMapper.selectById(doctorId);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+        }
+
+        // 仅白名单字段允许医生自行修改，严禁通过请求体篡改 deptId / title / status / username / password
+        Doctor entity = new Doctor();
+        entity.setId(doctorId);
+        if (req.getName() != null) {
+            String trimmedName = req.getName().trim();
             if (trimmedName.isEmpty()) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "医生姓名不能为空");
             }
-            update.setName(trimmedName);
+            entity.setName(trimmedName);
         }
-        update.setId(doctorId);
-        update.setUsername(null);
-        update.setPassword(null);
-        doctorMapper.updateById(update);
+        if (req.getGender() != null) {
+            entity.setGender(req.getGender());
+        }
+        if (req.getSpecialty() != null) {
+            entity.setSpecialty(req.getSpecialty().trim());
+        }
+        if (req.getIntro() != null) {
+            entity.setIntro(req.getIntro().trim());
+        }
+        if (req.getAvatar() != null) {
+            entity.setAvatar(req.getAvatar().trim());
+        }
+        doctorMapper.updateById(entity);
     }
 
     @Override

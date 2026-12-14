@@ -9,6 +9,7 @@ import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.LoginRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
+import com.example.smart_medical_system.dto.PatientProfileUpdateRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.PatientMapper;
@@ -114,26 +115,60 @@ public class PatientServiceImpl implements PatientService {
     }
 
     @Override
-    public void updateProfile(Long patientId, Patient update) {
-        if (update.getName() != null) {
-            String trimmedName = update.getName().trim();
+    public void updateProfile(Long patientId, PatientProfileUpdateRequest req) {
+        if (req == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
+        }
+        Patient existing = patientMapper.selectById(patientId);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
+        }
+
+        // 仅白名单字段允许患者自行修改，严禁通过请求体篡改 phone / password / status / createTime
+        Patient entity = new Patient();
+        entity.setId(patientId);
+        if (req.getName() != null) {
+            String trimmedName = req.getName().trim();
             if (trimmedName.isEmpty()) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "真实姓名不能为空");
             }
-            update.setName(trimmedName);
+            entity.setName(trimmedName);
         }
-        update.setId(patientId);
-        update.setPhone(null);
-        update.setPassword(null);
-        patientMapper.updateById(update);
+        if (req.getGender() != null) {
+            entity.setGender(req.getGender());
+        }
+        if (req.getAge() != null) {
+            entity.setAge(req.getAge());
+        }
+        if (req.getIdCard() != null && !req.getIdCard().isBlank()) {
+            entity.setIdCard(req.getIdCard().trim());
+        }
+        if (req.getAvatar() != null) {
+            entity.setAvatar(req.getAvatar().trim());
+        }
+        patientMapper.updateById(entity);
     }
 
     @Override
     public void changePassword(Long patientId, PasswordChangeRequest req) {
+        if (req == null || req.getOldPassword() == null || req.getOldPassword().isBlank()
+                || req.getNewPassword() == null || req.getNewPassword().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请完整填写原密码和新密码");
+        }
+        String newPassword = req.getNewPassword().trim();
+        if (newPassword.length() < 6) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "新密码长度不能少于 6 位");
+        }
         Patient p = patientMapper.selectById(patientId);
+        if (p == null) {
+            throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
+        }
         if (!passwordEncoder.matches(req.getOldPassword(), p.getPassword()))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "原密码错误");
-        p.setPassword(passwordEncoder.encode(req.getNewPassword()));
+        if (passwordEncoder.matches(newPassword, p.getPassword())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "新密码不能与原密码相同");
+        }
+        p.setPassword(passwordEncoder.encode(newPassword));
         patientMapper.updateById(p);
         AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, patientId);
     }
