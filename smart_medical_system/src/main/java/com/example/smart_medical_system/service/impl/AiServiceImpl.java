@@ -18,6 +18,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -35,12 +36,12 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AiServiceImpl implements AiService {
-    private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT = new DefaultRedisScript<>(
-            "local count = redis.call('INCR', KEYS[1]) " +
-            "if count == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end " +
-            "return count",
-            Long.class
-    );
+    private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT = new DefaultRedisScript<>();
+
+    static {
+        RATE_LIMIT_SCRIPT.setLocation(new ClassPathResource("lua/rate_limit.lua"));
+        RATE_LIMIT_SCRIPT.setResultType(Long.class);
+    }
 
     private final AiDiagnosisMapper aiDiagnosisMapper;
     private final AiDiagnosisSessionMapper aiDiagnosisSessionMapper;
