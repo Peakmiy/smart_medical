@@ -90,7 +90,8 @@ CREATE TABLE appointment (
     update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',
     FOREIGN KEY (patient_id) REFERENCES patient(id),
     FOREIGN KEY (doctor_id) REFERENCES doctor(id),
-    FOREIGN KEY (schedule_id) REFERENCES schedule(id)
+    FOREIGN KEY (schedule_id) REFERENCES schedule(id),
+    KEY idx_appointment_status_create_time (status, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预约表';
 
 -- ============================================================

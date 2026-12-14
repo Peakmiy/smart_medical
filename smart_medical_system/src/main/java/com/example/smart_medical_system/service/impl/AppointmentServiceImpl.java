@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.dto.AppointmentVO;
 import com.example.smart_medical_system.entity.Appointment;
@@ -17,11 +18,16 @@ import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
+import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -30,15 +36,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AppointmentServiceImpl implements AppointmentService {
+    private static final int DB_FALLBACK_BATCH_SIZE = 100;
+
     private final AppointmentMapper appointmentMapper;
     private final ScheduleMapper scheduleMapper;
     private final DoctorMapper doctorMapper;
     private final DepartmentMapper departmentMapper;
     private final ConsultationMapper consultationMapper;
     private final ScheduleCacheService scheduleCacheService;
+    private final AppointmentDelayQueueService delayQueueService;
+    private final AppointmentProperties appointmentProperties;
+    private final PlatformTransactionManager transactionManager;
 
     @Override
     @Transactional
@@ -74,6 +86,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
 
         // 以服务端排班记录为准写入预约，防止客户端篡改医生/日期/时段
+        LocalDateTime now = LocalDateTime.now();
         Appointment appt = new Appointment();
         appt.setPatientId(patientId);
         appt.setDoctorId(schedule.getDoctorId());
@@ -81,8 +94,11 @@ public class AppointmentServiceImpl implements AppointmentService {
         appt.setAppointmentDate(schedule.getScheduleDate());
         appt.setPeriod(schedule.getPeriod());
         appt.setStatus("UNPAID");
+        appt.setCreateTime(now);
+        appt.setUpdateTime(now);
         appointmentMapper.insert(appt);
         scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
+        delayQueueService.enqueue(appt.getId(), now.plusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes()));
 
         return appt;
     }
@@ -94,6 +110,11 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (appt == null || !appt.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
+        // 支付前惰性超时校验：即便定时任务尚未扫到，超时订单也不允许再支付，立即在独立事务中释放号源
+        if ("UNPAID".equals(appt.getStatus()) && isExpired(appt, LocalDateTime.now())) {
+            cancelIfExpired(appointmentId);
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "预约已超过支付时限，已自动取消并释放号源");
+        }
         int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getId, appointmentId)
                 .eq(Appointment::getPatientId, patientId)
@@ -104,6 +125,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (rows == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可支付");
         }
+        delayQueueService.remove(appointmentId);
     }
 
     @Override
@@ -126,13 +148,8 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (rows == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可取消");
         }
-        if (appt.getScheduleId() != null) {
-            scheduleMapper.update(null, new LambdaUpdateWrapper<Schedule>()
-                    .eq(Schedule::getId, appt.getScheduleId())
-                    .gt(Schedule::getReservedCount, 0)
-                    .setSql("reserved_count = reserved_count - 1, update_time = NOW()"));
-            scheduleCacheService.evict(appt.getDoctorId(), appt.getAppointmentDate());
-        }
+        releaseScheduleSlot(appt);
+        delayQueueService.remove(appointmentId);
     }
 
     @Override
@@ -169,7 +186,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             String dName = doc == null ? null : doc.getName();
             String title = doc == null ? null : doc.getTitle();
             String deptName = doc == null ? null : deptNameMap.get(doc.getDeptId());
-            return AppointmentVO.from(a, dName, title, deptName);
+            return AppointmentVO.from(a, dName, title, deptName, resolvePayExpireTime(a));
         }).collect(Collectors.toList()));
         return voPage;
     }
@@ -238,7 +255,97 @@ public class AppointmentServiceImpl implements AppointmentService {
             Department dept = departmentMapper.selectById(doc.getDeptId());
             if (dept != null) deptName = dept.getName();
         }
-        return AppointmentVO.from(appt, dName, title, deptName);
+        return AppointmentVO.from(appt, dName, title, deptName, resolvePayExpireTime(appt));
+    }
+
+    @Override
+    public boolean cancelIfExpired(Long appointmentId) {
+        if (appointmentId == null) {
+            return false;
+        }
+        TransactionTemplate requiresNewTx = new TransactionTemplate(transactionManager);
+        requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        Boolean cancelled = requiresNewTx.execute(status -> doCancelIfExpired(appointmentId));
+        return Boolean.TRUE.equals(cancelled);
+    }
+
+    @Override
+    public int cancelExpiredInDatabase() {
+        LocalDateTime cutoff = LocalDateTime.now()
+                .minusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes());
+        List<Appointment> expiredList = appointmentMapper.selectList(
+                new LambdaQueryWrapper<Appointment>()
+                        .eq(Appointment::getStatus, "UNPAID")
+                        .le(Appointment::getCreateTime, cutoff)
+                        .orderByAsc(Appointment::getCreateTime)
+                        .last("LIMIT " + DB_FALLBACK_BATCH_SIZE));
+        if (expiredList == null || expiredList.isEmpty()) {
+            return 0;
+        }
+        int cancelledCount = 0;
+        for (Appointment appt : expiredList) {
+            try {
+                if (cancelIfExpired(appt.getId())) {
+                    cancelledCount++;
+                }
+            } catch (Exception e) {
+                log.error("DB fallback cancel failed | appointmentId={}", appt.getId(), e);
+            }
+        }
+        return cancelledCount;
+    }
+
+    private boolean doCancelIfExpired(Long appointmentId) {
+        Appointment appt = appointmentMapper.selectById(appointmentId);
+        if (appt == null || !"UNPAID".equals(appt.getStatus())) {
+            delayQueueService.remove(appointmentId);
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (!isExpired(appt, now)) {
+            LocalDateTime expireAt = resolvePayExpireTime(appt);
+            if (expireAt != null) {
+                delayQueueService.enqueue(appointmentId, expireAt);
+            }
+            return false;
+        }
+        // 原子条件更新：仅当仍为 UNPAID 才置为 CANCELLED，避免与 pay()/cancel() 并发冲突
+        int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                .eq(Appointment::getId, appointmentId)
+                .eq(Appointment::getStatus, "UNPAID")
+                .set(Appointment::getStatus, "CANCELLED")
+                .set(Appointment::getUpdateTime, now));
+        if (rows == 0) {
+            delayQueueService.remove(appointmentId);
+            return false;
+        }
+        releaseScheduleSlot(appt);
+        delayQueueService.remove(appointmentId);
+        log.info("Auto-cancelled expired unpaid appointment | appointmentId={} | scheduleId={}",
+                appointmentId, appt.getScheduleId());
+        return true;
+    }
+
+    private void releaseScheduleSlot(Appointment appt) {
+        if (appt.getScheduleId() != null) {
+            scheduleMapper.update(null, new LambdaUpdateWrapper<Schedule>()
+                    .eq(Schedule::getId, appt.getScheduleId())
+                    .gt(Schedule::getReservedCount, 0)
+                    .setSql("reserved_count = reserved_count - 1, update_time = NOW()"));
+            scheduleCacheService.evict(appt.getDoctorId(), appt.getAppointmentDate());
+        }
+    }
+
+    private LocalDateTime resolvePayExpireTime(Appointment appt) {
+        if (appt == null || !"UNPAID".equals(appt.getStatus()) || appt.getCreateTime() == null) {
+            return null;
+        }
+        return appt.getCreateTime().plusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes());
+    }
+
+    private boolean isExpired(Appointment appt, LocalDateTime now) {
+        LocalDateTime expireAt = resolvePayExpireTime(appt);
+        return expireAt != null && !expireAt.isAfter(now);
     }
 
     private void applyStatusFilter(LambdaQueryWrapper<Appointment> qw, String status) {

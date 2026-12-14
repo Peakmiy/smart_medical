@@ -67,6 +67,12 @@ sa-token:
   # 是否打印操作日志
   is-log: false
 
+# 预约订单超时自动释放配置（Redis ZSet 延时队列 + 数据库兜底扫描）
+appointment:
+  unpaid-timeout-minutes: 15
+  delay-poll-interval-ms: 5000
+  db-fallback-interval-ms: 60000
+
 # 日志
 logging:
   level:

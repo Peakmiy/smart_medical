@@ -19,11 +19,17 @@ public class AppointmentVO {
     private String status;
     private LocalDateTime createTime;
     private LocalDateTime payTime;
+    private LocalDateTime payExpireTime;
     private String doctorName;
     private String doctorTitle;
     private String departmentName;
 
     public static AppointmentVO from(Appointment a, String doctorName, String doctorTitle, String departmentName) {
+        return from(a, doctorName, doctorTitle, departmentName, null);
+    }
+
+    public static AppointmentVO from(Appointment a, String doctorName, String doctorTitle, String departmentName,
+                                     LocalDateTime payExpireTime) {
         AppointmentVO vo = new AppointmentVO();
         vo.setId(a.getId());
         vo.setPatientId(a.getPatientId());
@@ -34,6 +40,7 @@ public class AppointmentVO {
         vo.setStatus(a.getStatus());
         vo.setCreateTime(a.getCreateTime());
         vo.setPayTime(a.getPayTime());
+        vo.setPayExpireTime(payExpireTime);
         vo.setDoctorName(doctorName);
         vo.setDoctorTitle(doctorTitle);
         vo.setDepartmentName(departmentName);

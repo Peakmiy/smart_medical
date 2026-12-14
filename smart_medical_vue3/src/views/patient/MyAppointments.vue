@@ -49,6 +49,20 @@
               </div>
             </div>
           </div>
+
+          <div
+            v-if="a.status === 'UNPAID' && getRemainingSeconds(a) !== null"
+            class="countdown-banner"
+            :class="countdownClass(a)"
+          >
+            <el-icon><Clock /></el-icon>
+            <span v-if="(getRemainingSeconds(a) ?? 0) > 0">
+              请在 <strong>{{ formatCountdown(getRemainingSeconds(a) ?? 0) }}</strong> 内完成支付，超时将自动取消并释放号源
+            </span>
+            <span v-else>
+              支付已超时，系统正在自动取消并释放号源...
+            </span>
+          </div>
         </div>
 
         <div class="card-actions">
@@ -65,9 +79,10 @@
             v-if="a.status === 'UNPAID'"
             type="primary"
             size="small"
+            :disabled="isOrderExpired(a)"
             @click="doPay(a.id)"
           >
-            立即支付
+            {{ isOrderExpired(a) ? '已超时' : '立即支付' }}
           </el-button>
           <el-button
             v-if="a.status === 'PAID'"
@@ -121,10 +136,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Calendar, ChatDotRound, Document } from '@element-plus/icons-vue'
+import { Plus, Calendar, ChatDotRound, Document, Clock } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
 
@@ -135,6 +150,10 @@ const currentPage = ref(1)
 const pageSize = ref(6)
 const total = ref(0)
 const loading = ref(false)
+const nowMs = ref(Date.now())
+let countdownTimer: number | null = null
+let expiredRefreshTimer: number | null = null
+const refreshedExpiredIds = new Set<number>()
 
 function statusText(status: string) {
   const map: Record<string, string> = {
@@ -168,6 +187,74 @@ function formatPeriod(period?: string) {
   return period
 }
 
+function parseExpireMs(a: any): number | null {
+  if (a?.payExpireTime) {
+    const ms = new Date(a.payExpireTime).getTime()
+    if (!Number.isNaN(ms)) return ms
+  }
+  if (a?.createTime) {
+    const created = new Date(a.createTime).getTime()
+    if (!Number.isNaN(created)) return created + 15 * 60 * 1000
+  }
+  return null
+}
+
+function getRemainingSeconds(a: any): number | null {
+  if (a?.status !== 'UNPAID') return null
+  const expireMs = parseExpireMs(a)
+  if (expireMs === null) return null
+  return Math.max(0, Math.ceil((expireMs - nowMs.value) / 1000))
+}
+
+function isOrderExpired(a: any): boolean {
+  const rem = getRemainingSeconds(a)
+  return rem !== null && rem <= 0
+}
+
+function formatCountdown(seconds: number): string {
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
+function countdownClass(a: any): string {
+  const rem = getRemainingSeconds(a) ?? 0
+  if (rem <= 0) return 'is-expired'
+  if (rem <= 120) return 'is-urgent'
+  return 'is-normal'
+}
+
+function stopCountdownTimer() {
+  if (countdownTimer !== null) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
+
+function syncCountdownTimer() {
+  const hasUnpaid = list.value.some(a => a.status === 'UNPAID')
+  if (!hasUnpaid) {
+    stopCountdownTimer()
+    return
+  }
+  if (countdownTimer === null) {
+    countdownTimer = window.setInterval(() => {
+      nowMs.value = Date.now()
+      const newlyExpired = list.value.filter(
+        a => a.status === 'UNPAID' && isOrderExpired(a) && !refreshedExpiredIds.has(a.id)
+      )
+      if (newlyExpired.length > 0) {
+        newlyExpired.forEach(a => refreshedExpiredIds.add(a.id))
+        if (expiredRefreshTimer !== null) clearTimeout(expiredRefreshTimer)
+        // 等待后端 ZSet 轮询完成释放后再刷新列表
+        expiredRefreshTimer = window.setTimeout(() => {
+          load()
+        }, 5500)
+      }
+    }, 1000)
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -181,6 +268,8 @@ async function load() {
     })
     list.value = r.data?.records || []
     total.value = r.data?.total || 0
+    nowMs.value = Date.now()
+    syncCountdownTimer()
   } catch (e: any) {
     showApiError(e, '预约列表加载失败')
   } finally {
@@ -200,6 +289,9 @@ async function doPay(id: number) {
     load()
   } catch (e: any) {
     showApiError(e, '支付失败')
+    if (String(e?.response?.data?.message || '').includes('超时')) {
+      load()
+    }
   }
 }
 
@@ -221,6 +313,14 @@ async function doCancel(id: number) {
 }
 
 onMounted(load)
+
+onBeforeUnmount(() => {
+  stopCountdownTimer()
+  if (expiredRefreshTimer !== null) {
+    clearTimeout(expiredRefreshTimer)
+    expiredRefreshTimer = null
+  }
+})
 </script>
 
 <style scoped>
@@ -340,6 +440,40 @@ onMounted(load)
   font-size: 12px;
   color: var(--sm-primary);
   font-weight: 500;
+}
+
+.countdown-banner {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.countdown-banner strong {
+  font-family: var(--sm-font-mono);
+  font-weight: 700;
+}
+
+.countdown-banner.is-normal {
+  background: #FFFBEB;
+  color: #B45309;
+  border: 1px solid rgba(245, 158, 11, 0.25);
+}
+
+.countdown-banner.is-urgent {
+  background: #FEF2F2;
+  color: #DC2626;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.countdown-banner.is-expired {
+  background: #F1F5F9;
+  color: #64748B;
+  border: 1px solid #E2E8F0;
 }
 
 .card-actions {

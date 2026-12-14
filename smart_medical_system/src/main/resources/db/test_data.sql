@@ -157,9 +157,9 @@ INSERT INTO appointment (patient_id, doctor_id, schedule_id, appointment_date, p
     CONCAT(CURDATE(), ' 10:40:00')),
 (4,  52, (SELECT id FROM schedule WHERE doctor_id = 52 AND schedule_date = CURDATE() AND period = 'PM' LIMIT 1),
     CURDATE(), 'PM', 'UNPAID',
-    CONCAT(CURDATE(), ' 08:20:00'),
+    NOW(),
     NULL,
-    CONCAT(CURDATE(), ' 08:20:00')),
+    NOW()),
 
 -- 未来预约（id 16~24，动态关联未来真实 schedule_id）
 (1,  7,  (SELECT id FROM schedule WHERE doctor_id = 7  AND schedule_date = DATE_ADD(CURDATE(), INTERVAL 1 DAY) AND period = 'AM' LIMIT 1),
@@ -179,14 +179,14 @@ INSERT INTO appointment (patient_id, doctor_id, schedule_id, appointment_date, p
     CONCAT(CURDATE(), ' 08:55:00')),
 (11, 33, (SELECT id FROM schedule WHERE doctor_id = 33 AND schedule_date = DATE_ADD(CURDATE(), INTERVAL 1 DAY) AND period = 'AM' LIMIT 1),
     DATE_ADD(CURDATE(), INTERVAL 1 DAY), 'AM', 'UNPAID',
-    CONCAT(CURDATE(), ' 09:10:00'),
+    NOW(),
     NULL,
-    CONCAT(CURDATE(), ' 09:10:00')),
+    NOW()),
 (5,  5,  (SELECT id FROM schedule WHERE doctor_id = 5  AND schedule_date = DATE_ADD(CURDATE(), INTERVAL 2 DAY) AND period = 'AM' LIMIT 1),
     DATE_ADD(CURDATE(), INTERVAL 2 DAY), 'AM', 'UNPAID',
-    CONCAT(CURDATE(), ' 09:40:00'),
+    NOW(),
     NULL,
-    CONCAT(CURDATE(), ' 09:40:00')),
+    NOW()),
 (8,  26, (SELECT id FROM schedule WHERE doctor_id = 26 AND schedule_date = DATE_ADD(CURDATE(), INTERVAL 2 DAY) AND period = 'PM' LIMIT 1),
     DATE_ADD(CURDATE(), INTERVAL 2 DAY), 'PM', 'PAID',
     CONCAT(CURDATE(), ' 10:05:00'),
@@ -204,9 +204,9 @@ INSERT INTO appointment (patient_id, doctor_id, schedule_id, appointment_date, p
     CONCAT(CURDATE(), ' 08:30:00')),
 (12, 21, (SELECT id FROM schedule WHERE doctor_id = 21 AND schedule_date = DATE_ADD(CURDATE(), INTERVAL 4 DAY) AND period = 'AM' LIMIT 1),
     DATE_ADD(CURDATE(), INTERVAL 4 DAY), 'AM', 'UNPAID',
-    CONCAT(CURDATE(), ' 11:00:00'),
+    NOW(),
     NULL,
-    CONCAT(CURDATE(), ' 11:00:00')),
+    NOW()),
 
 -- 限号专家真实满号预约（id 25~33，每条限号排班 3 位不同患者已支付，reserved_count = 3/3）
 -- 林浩（呼吸内科主任，doctor_id = 1，明天 AM）
