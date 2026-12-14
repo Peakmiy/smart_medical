@@ -2,11 +2,14 @@ package com.example.smart_medical_system.service.impl;
 
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.PatientProfileUpdateRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
+import com.example.smart_medical_system.dto.ResetPasswordRequest;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.enums.SmsCodeScene;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.SmsCodeService;
 import org.junit.jupiter.api.Test;
@@ -14,11 +17,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -93,26 +98,76 @@ class PatientServiceImplTest {
     }
 
     @Test
-    void sendCode_delegatesNormalizedPhoneAndIpToSmsCodeService() {
-        patientService.sendCode(" 13800138000 ", "127.0.0.1");
+    void sendCode_registerPreCheckRejectsExistingPhone() {
+        Patient existing = new Patient();
+        existing.setId(1L);
+        existing.setPhone("13800138000");
+        when(patientMapper.selectOne(any())).thenReturn(existing);
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(3).run();
+            return null;
+        }).when(smsCodeService).sendCode(eq("13800138000"), eq(SmsCodeScene.REGISTER), eq("127.0.0.1"), any());
 
-        verify(smsCodeService).sendCode("13800138000", "127.0.0.1");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> patientService.sendCode(" 13800138000 ", SmsCodeScene.REGISTER, "127.0.0.1"));
+        assertEquals(ErrorCode.PATIENT_PHONE_EXISTS.getCode(), ex.getCode());
+    }
+
+    @Test
+    void sendCode_loginPreCheckRejectsUnregisteredPhone() {
+        when(patientMapper.selectOne(any())).thenReturn(null);
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(3).run();
+            return null;
+        }).when(smsCodeService).sendCode(eq("13800138000"), eq(SmsCodeScene.LOGIN), eq("127.0.0.1"), any());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> patientService.sendCode("13800138000", SmsCodeScene.LOGIN, "127.0.0.1"));
+        assertEquals(ErrorCode.PATIENT_NOT_FOUND.getCode(), ex.getCode());
+        assertEquals("该手机号未注册，请先注册", ex.getMessage());
+    }
+
+    @Test
+    void sendCode_loginPreCheckRejectsDisabledAccount() {
+        Patient disabled = new Patient();
+        disabled.setId(2L);
+        disabled.setPhone("13800138000");
+        disabled.setStatus(0);
+        when(patientMapper.selectOne(any())).thenReturn(disabled);
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(3).run();
+            return null;
+        }).when(smsCodeService).sendCode(eq("13800138000"), eq(SmsCodeScene.LOGIN), eq("127.0.0.1"), any());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> patientService.sendCode("13800138000", SmsCodeScene.LOGIN, "127.0.0.1"));
+        assertEquals(ErrorCode.ACCOUNT_DISABLED.getCode(), ex.getCode());
+    }
+
+    @Test
+    void sendCode_loginPreCheckAllowsActiveAccount() {
+        Patient active = new Patient();
+        active.setId(3L);
+        active.setPhone("19512345678");
+        active.setStatus(1);
+        when(patientMapper.selectOne(any())).thenReturn(active);
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(3).run();
+            return null;
+        }).when(smsCodeService).sendCode(eq("19512345678"), eq(SmsCodeScene.LOGIN), eq("127.0.0.1"), any());
+
+        assertDoesNotThrow(() -> patientService.sendCode("19512345678", SmsCodeScene.LOGIN, "127.0.0.1"));
+        verify(smsCodeService).sendCode(eq("19512345678"), eq(SmsCodeScene.LOGIN), eq("127.0.0.1"), any());
     }
 
     @Test
     void sendCode_rejectsInvalidPhoneFormatBeforeCallingSmsCodeService() {
         for (String invalidPhone : new String[]{"", "   ", "12345", "12800138000", "15,12345678", "138001380001"}) {
-            BusinessException ex = assertThrows(BusinessException.class, () -> patientService.sendCode(invalidPhone, "127.0.0.1"));
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> patientService.sendCode(invalidPhone, SmsCodeScene.LOGIN, "127.0.0.1"));
             assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
         }
-        verify(smsCodeService, never()).sendCode(any(), any());
-    }
-
-    @Test
-    void sendCode_acceptsModernCarrierPrefix() {
-        patientService.sendCode("19512345678", "127.0.0.1");
-
-        verify(smsCodeService).sendCode("19512345678", "127.0.0.1");
+        verify(smsCodeService, never()).sendCode(any(), any(), any(), any());
     }
 
     @Test
@@ -124,7 +179,7 @@ class PatientServiceImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> patientService.register(req, "127.0.0.1"));
         assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
-        verify(smsCodeService, never()).verifyCode(any(), any(), any());
+        verify(smsCodeService, never()).verifyCode(any(), any(), any(), any());
         verify(patientMapper, never()).insert(any(Patient.class));
     }
 
@@ -135,7 +190,7 @@ class PatientServiceImplTest {
         req.setCode("111111");
         req.setPassword("secret123");
         doThrow(new BusinessException(ErrorCode.INVALID_VERIFY_CODE))
-                .when(smsCodeService).verifyCode("13800138000", "111111", "127.0.0.1");
+                .when(smsCodeService).verifyCode("13800138000", "111111", SmsCodeScene.REGISTER, "127.0.0.1");
 
         BusinessException ex = assertThrows(BusinessException.class, () -> patientService.register(req, "127.0.0.1"));
         assertEquals(ErrorCode.INVALID_VERIFY_CODE.getCode(), ex.getCode());
@@ -148,10 +203,98 @@ class PatientServiceImplTest {
         req.setPhone("13800138000");
         req.setCode("123456");
         doThrow(new BusinessException(ErrorCode.INVALID_VERIFY_CODE))
-                .when(smsCodeService).verifyCode("13800138000", "123456", "127.0.0.1");
+                .when(smsCodeService).verifyCode("13800138000", "123456", SmsCodeScene.LOGIN, "127.0.0.1");
 
         BusinessException ex = assertThrows(BusinessException.class, () -> patientService.loginByCode(req, "127.0.0.1"));
         assertEquals(ErrorCode.INVALID_VERIFY_CODE.getCode(), ex.getCode());
         verify(patientMapper, never()).selectOne(any());
+    }
+
+    @Test
+    void loginByCode_rejectsUnregisteredPhoneWithFriendlyMessage() {
+        LoginByCodeRequest req = new LoginByCodeRequest();
+        req.setPhone("13800138000");
+        req.setCode("123456");
+        when(patientMapper.selectOne(any())).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.loginByCode(req, "127.0.0.1"));
+        assertEquals(ErrorCode.PATIENT_NOT_FOUND.getCode(), ex.getCode());
+        assertEquals("该手机号未注册，请先注册", ex.getMessage());
+        verify(smsCodeService).verifyCode("13800138000", "123456", SmsCodeScene.LOGIN, "127.0.0.1");
+    }
+
+    @Test
+    void sendCode_resetPasswordPreCheckRejectsUnregisteredPhone() {
+        when(patientMapper.selectOne(any())).thenReturn(null);
+        doAnswer(inv -> {
+            inv.<Runnable>getArgument(3).run();
+            return null;
+        }).when(smsCodeService).sendCode(eq("13800138000"), eq(SmsCodeScene.RESET_PASSWORD), eq("127.0.0.1"), any());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> patientService.sendCode("13800138000", SmsCodeScene.RESET_PASSWORD, "127.0.0.1"));
+        assertEquals(ErrorCode.PATIENT_NOT_FOUND.getCode(), ex.getCode());
+        assertEquals("该手机号未注册，请先注册", ex.getMessage());
+    }
+
+    @Test
+    void resetPassword_rejectsShortPasswordBeforeVerifyingCode() {
+        ResetPasswordRequest req = new ResetPasswordRequest();
+        req.setPhone("13800138000");
+        req.setCode("123456");
+        req.setNewPassword("12345");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.resetPassword(req, "127.0.0.1"));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        verify(smsCodeService, never()).verifyCode(any(), any(), any(), any());
+        verify(patientMapper, never()).updateById(any(Patient.class));
+    }
+
+    @Test
+    void resetPassword_rejectsDisabledAccount() {
+        Patient disabled = new Patient();
+        disabled.setId(15L);
+        disabled.setPhone("13800138000");
+        disabled.setStatus(0);
+        when(patientMapper.selectOne(any())).thenReturn(disabled);
+
+        ResetPasswordRequest req = new ResetPasswordRequest();
+        req.setPhone("13800138000");
+        req.setCode("123456");
+        req.setNewPassword("newPass123");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.resetPassword(req, "127.0.0.1"));
+        assertEquals(ErrorCode.ACCOUNT_DISABLED.getCode(), ex.getCode());
+        verify(smsCodeService).verifyCode("13800138000", "123456", SmsCodeScene.RESET_PASSWORD, "127.0.0.1");
+        verify(patientMapper, never()).updateById(any(Patient.class));
+    }
+
+    @Test
+    void resetPassword_updatesEncodedPasswordAndLogsOutAccountWithoutCheckingOldPassword() {
+        Patient active = new Patient();
+        active.setId(15L);
+        active.setPhone("13800138000");
+        active.setPassword("oldHash");
+        active.setStatus(1);
+        when(patientMapper.selectOne(any())).thenReturn(active);
+        when(passwordEncoder.encode("newPass123")).thenReturn("newHash");
+
+        ResetPasswordRequest req = new ResetPasswordRequest();
+        req.setPhone(" 13800138000 ");
+        req.setCode("654321");
+        req.setNewPassword(" newPass123 ");
+
+        try (MockedStatic<AuthContext> authMock = mockStatic(AuthContext.class)) {
+            patientService.resetPassword(req, "127.0.0.1");
+
+            verify(smsCodeService).verifyCode("13800138000", "654321", SmsCodeScene.RESET_PASSWORD, "127.0.0.1");
+            verify(passwordEncoder, never()).matches(any(), any());
+            ArgumentCaptor<Patient> captor = ArgumentCaptor.forClass(Patient.class);
+            verify(patientMapper).updateById(captor.capture());
+            assertEquals(15L, captor.getValue().getId());
+            assertEquals("newHash", captor.getValue().getPassword());
+            assertNull(captor.getValue().getPhone());
+            authMock.verify(() -> AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, 15L));
+        }
     }
 }

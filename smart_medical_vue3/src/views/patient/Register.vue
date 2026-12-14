@@ -46,7 +46,8 @@
                 plain
                 size="large"
                 class="code-btn"
-                :disabled="cooldown > 0"
+                :disabled="cooldown > 0 || sendingCode"
+                :loading="sendingCode"
                 @click="sendCode"
               >
                 {{ cooldown > 0 ? `${cooldown}s 后重试` : '获取验证码' }}
@@ -101,6 +102,7 @@ const router = useRouter()
 const store = useUserStore()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+const sendingCode = ref(false)
 const cooldown = ref(0)
 let timer: number | null = null
 
@@ -111,6 +113,7 @@ const form = reactive({
 })
 
 const PHONE_REGEX = /^1[3-9]\d{9}$/
+const VERIFY_CODE_REGEX = /^\d{6}$/
 
 const rules: FormRules = {
   phone: [
@@ -126,11 +129,24 @@ const rules: FormRules = {
       trigger: 'blur'
     }
   ],
-  code: [{ required: true, message: '请输入验证码', trigger: 'blur' }],
+  code: [
+    { required: true, message: '请输入验证码', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if (!VERIFY_CODE_REGEX.test((value ?? '').trim())) {
+          callback(new Error('请输入 6 位数字验证码'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
   password: [{ required: true, message: '请设置密码', trigger: 'blur' }]
 }
 
 function sendCode() {
+  if (cooldown.value > 0 || sendingCode.value) return
   const phone = form.phone.trim()
   if (!phone) {
     ElMessage.warning('请先输入手机号')
@@ -141,7 +157,8 @@ function sendCode() {
     formRef.value?.validateField('phone').catch(() => {})
     return
   }
-  patientApi.sendCode(phone).then(() => {
+  sendingCode.value = true
+  patientApi.sendCode(phone, 'REGISTER').then(() => {
     ElMessage.success('验证码已发送，请查看控制台')
     cooldown.value = 60
     timer = window.setInterval(() => {
@@ -153,6 +170,8 @@ function sendCode() {
     }, 1000)
   }).catch((e: any) => {
     showApiError(e, '验证码发送失败')
+  }).finally(() => {
+    sendingCode.value = false
   })
 }
 

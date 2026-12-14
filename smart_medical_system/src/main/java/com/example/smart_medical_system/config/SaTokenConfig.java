@@ -92,6 +92,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/api/patient/login",
                         "/api/patient/login-by-code",
                         "/api/patient/send-code",
+                        "/api/patient/reset-password",
                         "/api/doctor/login",
                         "/api/admin/login",
                         "/api/departments",

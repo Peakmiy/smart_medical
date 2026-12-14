@@ -110,7 +110,7 @@
               <div class="sec-title">登录密码</div>
               <div class="sec-desc">用于用户端账号手机号密码登录</div>
             </div>
-            <el-button plain type="primary" @click="showPwd = true">修改密码</el-button>
+            <el-button plain type="primary" @click="openPwdDialog">修改密码</el-button>
           </div>
 
           <div class="security-row danger-row">
@@ -124,26 +124,86 @@
       </section>
     </div>
 
-    <!-- 修改密码弹窗 -->
+    <!-- 修改 / 重置密码弹窗 -->
     <el-dialog v-model="showPwd" title="修改登录密码" width="440px" append-to-body :close-on-click-modal="false">
-      <el-form :model="pwdForm" label-position="top">
+      <div class="pwd-mode-tabs" role="tablist" aria-label="修改密码方式">
+        <button
+          type="button"
+          role="tab"
+          class="pwd-mode-tab"
+          :class="{ active: pwdMode === 'old' }"
+          :aria-selected="pwdMode === 'old'"
+          @click="switchPwdMode('old')"
+        >
+          原密码修改
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="pwd-mode-tab"
+          :class="{ active: pwdMode === 'code' }"
+          :aria-selected="pwdMode === 'code'"
+          @click="switchPwdMode('code')"
+        >
+          验证码重置
+        </button>
+      </div>
+
+      <el-form v-if="pwdMode === 'old'" :model="pwdForm" label-position="top">
         <el-form-item label="原密码">
           <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入原密码" />
         </el-form-item>
         <el-form-item label="新密码">
-          <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="请输入新密码" />
+          <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="请输入至少 6 位新密码" />
         </el-form-item>
       </el-form>
+
+      <el-form
+        v-else
+        ref="resetPwdFormRef"
+        :model="resetPwdForm"
+        :rules="resetPwdRules"
+        label-position="top"
+        @submit.prevent="changePwd"
+      >
+        <el-form-item label="绑定手机号">
+          <el-input :model-value="profile.phone || '-'" disabled />
+        </el-form-item>
+        <el-form-item label="短信验证码" prop="code">
+          <div class="pwd-code-row">
+            <el-input v-model="resetPwdForm.code" placeholder="请输入 6 位验证码" maxlength="6" clearable />
+            <el-button
+              type="primary"
+              plain
+              class="pwd-code-btn"
+              :disabled="pwdCooldown > 0 || sendingPwdCode || !profile.phone"
+              :loading="sendingPwdCode"
+              @click="sendPwdResetCode"
+            >
+              {{ pwdCooldown > 0 ? `${pwdCooldown}s 后重试` : '获取验证码' }}
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input v-model="resetPwdForm.newPassword" type="password" show-password placeholder="请输入至少 6 位新密码" />
+        </el-form-item>
+        <el-form-item label="确认新密码" prop="confirmPassword">
+          <el-input v-model="resetPwdForm.confirmPassword" type="password" show-password placeholder="请再次输入新密码" />
+        </el-form-item>
+      </el-form>
+
       <template #footer>
         <el-button @click="showPwd = false">取消</el-button>
-        <el-button type="primary" :loading="pwdLoading" @click="changePwd">确认修改</el-button>
+        <el-button type="primary" :loading="pwdLoading" @click="changePwd">
+          {{ pwdMode === 'old' ? '确认修改' : '确认重置' }}
+        </el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Calendar, Document, ChatDotRound, ArrowRight } from '@element-plus/icons-vue'
@@ -179,8 +239,57 @@ const formRules: FormRules = {
 }
 const saving = ref(false)
 const showPwd = ref(false)
+const pwdMode = ref<'old' | 'code'>('old')
 const pwdLoading = ref(false)
 const pwdForm = ref({ oldPassword: '', newPassword: '' })
+const resetPwdFormRef = ref<FormInstance>()
+const resetPwdForm = ref({ code: '', newPassword: '', confirmPassword: '' })
+const sendingPwdCode = ref(false)
+const pwdCooldown = ref(0)
+let pwdTimer: number | null = null
+
+const VERIFY_CODE_REGEX = /^\d{6}$/
+const resetPwdRules: FormRules = {
+  code: [
+    { required: true, message: '请输入验证码', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if (!VERIFY_CODE_REGEX.test((value ?? '').trim())) {
+          callback(new Error('请输入 6 位数字验证码'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if ((value ?? '').trim().length < 6) {
+          callback(new Error('新密码长度不能少于 6 位'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if ((value ?? '').trim() !== resetPwdForm.value.newPassword.trim()) {
+          callback(new Error('两次输入的新密码不一致'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ]
+}
 const loaded = ref(false)
 const stats = ref({ appointments: 0, consultations: 0, completed: 0 })
 
@@ -249,21 +358,91 @@ async function save() {
   }
 }
 
-async function changePwd() {
-  if (!pwdForm.value.oldPassword || !pwdForm.value.newPassword) {
-    ElMessage.warning('请完整填写原密码和新密码')
+function openPwdDialog() {
+  pwdMode.value = 'old'
+  pwdForm.value = { oldPassword: '', newPassword: '' }
+  resetPwdForm.value = { code: '', newPassword: '', confirmPassword: '' }
+  showPwd.value = true
+  resetPwdFormRef.value?.clearValidate()
+}
+
+function switchPwdMode(mode: 'old' | 'code') {
+  if (pwdMode.value === mode) return
+  pwdMode.value = mode
+  resetPwdFormRef.value?.clearValidate()
+}
+
+function sendPwdResetCode() {
+  if (pwdCooldown.value > 0 || sendingPwdCode.value) return
+  const phone = String(profile.value.phone || '').trim()
+  if (!phone) {
+    ElMessage.warning('未获取到绑定手机号，请刷新后重试')
     return
   }
+  sendingPwdCode.value = true
+  patientApi.sendCode(phone, 'RESET_PASSWORD').then(() => {
+    ElMessage.success('验证码已发送，请查看控制台')
+    pwdCooldown.value = 60
+    pwdTimer = window.setInterval(() => {
+      pwdCooldown.value--
+      if (pwdCooldown.value <= 0 && pwdTimer) {
+        clearInterval(pwdTimer)
+        pwdTimer = null
+      }
+    }, 1000)
+  }).catch((e: any) => {
+    showApiError(e, '验证码发送失败')
+  }).finally(() => {
+    sendingPwdCode.value = false
+  })
+}
+
+async function changePwd() {
+  if (pwdMode.value === 'old') {
+    if (!pwdForm.value.oldPassword || !pwdForm.value.newPassword) {
+      ElMessage.warning('请完整填写原密码和新密码')
+      return
+    }
+    pwdLoading.value = true
+    try {
+      await patientApi.changePassword(pwdForm.value)
+      ElMessage.success('密码修改成功，请使用新密码重新登录')
+      showPwd.value = false
+      pwdForm.value = { oldPassword: '', newPassword: '' }
+      store.logoutCurrent({ skipBackend: true })
+      router.push('/patient/login')
+    } catch (e: any) {
+      showApiError(e, '修改失败')
+    } finally {
+      pwdLoading.value = false
+    }
+    return
+  }
+
+  if (resetPwdFormRef.value) {
+    const valid = await resetPwdFormRef.value.validate().catch(() => false)
+    if (!valid) return
+  }
+  const phone = String(profile.value.phone || '').trim()
+  if (!phone) {
+    ElMessage.warning('未获取到绑定手机号，请刷新后重试')
+    return
+  }
+
   pwdLoading.value = true
   try {
-    await patientApi.changePassword(pwdForm.value)
-    ElMessage.success('密码修改成功，请使用新密码重新登录')
+    await patientApi.resetPassword({
+      phone,
+      code: resetPwdForm.value.code.trim(),
+      newPassword: resetPwdForm.value.newPassword.trim()
+    })
+    ElMessage.success('密码重置成功，请使用新密码重新登录')
     showPwd.value = false
-    pwdForm.value = { oldPassword: '', newPassword: '' }
+    resetPwdForm.value = { code: '', newPassword: '', confirmPassword: '' }
     store.logoutCurrent({ skipBackend: true })
     router.push('/patient/login')
   } catch (e: any) {
-    showApiError(e, '修改失败')
+    showApiError(e, '密码重置失败')
   } finally {
     pwdLoading.value = false
   }
@@ -285,11 +464,59 @@ async function handleLogout() {
 }
 
 onMounted(loadData)
+
+onBeforeUnmount(() => {
+  if (pwdTimer) clearInterval(pwdTimer)
+})
 </script>
 
 <style scoped>
 .skeleton-box {
   padding: 32px;
+}
+
+.pwd-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border);
+  border-radius: var(--sm-radius);
+  margin-bottom: 18px;
+}
+
+.pwd-mode-tab {
+  height: 34px;
+  border: none;
+  border-radius: calc(var(--sm-radius) - 3px);
+  background: transparent;
+  color: var(--sm-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.pwd-mode-tab:hover {
+  color: var(--sm-primary);
+}
+
+.pwd-mode-tab.active {
+  background: #fff;
+  color: var(--sm-primary);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.pwd-code-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+
+.pwd-code-btn {
+  flex-shrink: 0;
+  min-width: 112px;
 }
 
 .profile-grid {

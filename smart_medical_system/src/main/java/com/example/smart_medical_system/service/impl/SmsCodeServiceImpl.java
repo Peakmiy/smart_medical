@@ -4,6 +4,7 @@ import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.RedisContents;
 import com.example.smart_medical_system.config.SmsCodeProperties;
+import com.example.smart_medical_system.enums.SmsCodeScene;
 import com.example.smart_medical_system.service.SmsCodeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,7 +44,8 @@ public class SmsCodeServiceImpl implements SmsCodeService {
     private final SmsCodeProperties smsCodeProperties;
 
     @Override
-    public void sendCode(String phone, String clientIp) {
+    public void sendCode(String phone, SmsCodeScene scene, String clientIp, Runnable accountPreCheck) {
+        SmsCodeScene effectiveScene = resolveScene(scene);
         long cooldownSeconds = smsCodeProperties.getEffectiveSendCooldownSeconds();
         String cooldownKey = RedisContents.LOGIN_CODE_COOL_DOWN_KEY + phone;
         if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(cooldownKey))) {
@@ -63,6 +65,10 @@ public class SmsCodeServiceImpl implements SmsCodeService {
             );
         }
 
+        if (accountPreCheck != null) {
+            accountPreCheck.run();
+        }
+
         checkRateLimit(
                 RedisContents.SMS_SEND_DAILY_LIMIT_KEY + phone,
                 ONE_DAY_SECONDS,
@@ -73,7 +79,7 @@ public class SmsCodeServiceImpl implements SmsCodeService {
         String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
         long codeTtlSeconds = smsCodeProperties.getEffectiveCodeTtlSeconds();
         stringRedisTemplate.opsForValue().set(
-                RedisContents.LOGIN_CODE_KEY + phone,
+                buildCodeKey(effectiveScene, phone),
                 code,
                 Duration.ofSeconds(codeTtlSeconds)
         );
@@ -82,13 +88,14 @@ public class SmsCodeServiceImpl implements SmsCodeService {
                 "1",
                 Duration.ofSeconds(cooldownSeconds)
         );
-        // 重新发码后清理旧的失败计数
-        stringRedisTemplate.delete(RedisContents.SMS_VERIFY_FAIL_KEY + phone);
-        System.out.println("=== Verification code for " + phone + ": " + code + " ===");
+        // 重新发码后清理当前场景旧的失败计数
+        stringRedisTemplate.delete(buildVerifyFailKey(effectiveScene, phone));
+        System.out.println("=== Verification code [" + effectiveScene.name() + "] for " + phone + ": " + code + " ===");
     }
 
     @Override
-    public void verifyCode(String phone, String code, String clientIp) {
+    public void verifyCode(String phone, String code, SmsCodeScene scene, String clientIp) {
+        SmsCodeScene effectiveScene = resolveScene(scene);
         String normalizedIp = normalizeIp(clientIp);
         if (normalizedIp != null) {
             checkRateLimit(
@@ -113,8 +120,8 @@ public class SmsCodeServiceImpl implements SmsCodeService {
         Long result = stringRedisTemplate.execute(
                 VERIFY_CODE_SCRIPT,
                 Arrays.asList(
-                        RedisContents.LOGIN_CODE_KEY + phone,
-                        RedisContents.SMS_VERIFY_FAIL_KEY + phone
+                        buildCodeKey(effectiveScene, phone),
+                        buildVerifyFailKey(effectiveScene, phone)
                 ),
                 code.trim(),
                 String.valueOf(smsCodeProperties.getEffectiveMaxVerifyAttempts()),
@@ -125,13 +132,26 @@ public class SmsCodeServiceImpl implements SmsCodeService {
             return;
         }
         if (Long.valueOf(VERIFY_RESULT_LOCKED_OUT).equals(result)) {
-            log.warn("短信验证码错误次数达到上限，已强制失效: phone={}, ip={}", phone, normalizedIp);
+            log.warn("短信验证码错误次数达到上限，已强制失效: scene={}, phone={}, ip={}",
+                    effectiveScene.name(), phone, normalizedIp);
             throw new BusinessException(
                     ErrorCode.INVALID_VERIFY_CODE,
                     "验证码错误次数过多，已失效，请重新获取"
             );
         }
         throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
+    }
+
+    private SmsCodeScene resolveScene(SmsCodeScene scene) {
+        return scene == null ? SmsCodeScene.REGISTER : scene;
+    }
+
+    private String buildCodeKey(SmsCodeScene scene, String phone) {
+        return RedisContents.LOGIN_CODE_KEY + scene.getKeySegment() + ":" + phone;
+    }
+
+    private String buildVerifyFailKey(SmsCodeScene scene, String phone) {
+        return RedisContents.SMS_VERIFY_FAIL_KEY + scene.getKeySegment() + ":" + phone;
     }
 
     private void checkRateLimit(String key, long windowSeconds, int maxRequests, String errorMessage) {

@@ -16,7 +16,7 @@ public class PatientController {
 
     @PostMapping("/api/patient/send-code")
     public Result<?> sendCode(@Valid @RequestBody SendCodeRequest req, HttpServletRequest request) {
-        patientService.sendCode(req.getPhone(), request.getRemoteAddr());
+        patientService.sendCode(req.getPhone(), req.getScene(), request.getRemoteAddr());
         return Result.ok();
     }
 
@@ -49,6 +49,12 @@ public class PatientController {
     @PutMapping("/api/patient/password")
     public Result<?> changePassword(@Valid @RequestBody PasswordChangeRequest req) {
         patientService.changePassword(AuthContext.getCurrentUserId(), req);
+        return Result.ok();
+    }
+
+    @PostMapping("/api/patient/reset-password")
+    public Result<?> resetPassword(@Valid @RequestBody ResetPasswordRequest req, HttpServletRequest request) {
+        patientService.resetPassword(req, request.getRemoteAddr());
         return Result.ok();
     }
 }

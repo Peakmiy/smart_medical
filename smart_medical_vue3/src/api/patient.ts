@@ -1,13 +1,16 @@
 import api from './index'
 
+export type SmsCodeScene = 'REGISTER' | 'LOGIN' | 'RESET_PASSWORD'
+
 export const patientApi = {
-  sendCode: (phone: string) => api.post('/patient/send-code', { phone }),
+  sendCode: (phone: string, scene: SmsCodeScene = 'REGISTER') => api.post('/patient/send-code', { phone, scene }),
   register: (data: { phone: string; code: string; password: string }) => api.post('/patient/register', data),
   login: (data: { phone: string; password: string }) => api.post('/patient/login', data),
   loginByCode: (data: { phone: string; code: string }) => api.post('/patient/login-by-code', data),
   getProfile: () => api.get('/patient/profile'),
   updateProfile: (data: any) => api.put('/patient/profile', data),
   changePassword: (data: any) => api.put('/patient/password', data),
+  resetPassword: (data: { phone: string; code: string; newPassword: string }) => api.post('/patient/reset-password', data),
   getDepartments: (params?: { keyword?: string }) => api.get('/departments', { params }),
   getDoctorsByDept: (id: number) => api.get(`/departments/${id}/doctors`),
   getDoctorDetail: (id: number) => api.get(`/doctors/${id}`),

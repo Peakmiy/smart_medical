@@ -12,8 +12,10 @@ import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.PatientProfileUpdateRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
+import com.example.smart_medical_system.dto.ResetPasswordRequest;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.enums.GenderEnum;
+import com.example.smart_medical_system.enums.SmsCodeScene;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.PatientService;
 import com.example.smart_medical_system.service.SmsCodeService;
@@ -29,15 +31,21 @@ public class PatientServiceImpl implements PatientService {
     private final SmsCodeService smsCodeService;
 
     @Override
-    public void sendCode(String phone, String clientIp) {
+    public void sendCode(String phone, SmsCodeScene scene, String clientIp) {
         String normalizedPhone = validatePhone(phone);
-        smsCodeService.sendCode(normalizedPhone, clientIp);
+        SmsCodeScene effectiveScene = scene == null ? SmsCodeScene.REGISTER : scene;
+        smsCodeService.sendCode(
+                normalizedPhone,
+                effectiveScene,
+                clientIp,
+                () -> validateAccountForSmsScene(normalizedPhone, effectiveScene)
+        );
     }
 
     @Override
     public LoginResponse register(RegisterRequest req, String clientIp) {
         String phone = validatePhone(req == null ? null : req.getPhone());
-        smsCodeService.verifyCode(phone, req.getCode(), clientIp);
+        smsCodeService.verifyCode(phone, req.getCode(), SmsCodeScene.REGISTER, clientIp);
         Patient exist = patientMapper.selectOne(
                 new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, phone));
         if (exist != null) throw new BusinessException(ErrorCode.PATIENT_PHONE_EXISTS);
@@ -49,6 +57,24 @@ public class PatientServiceImpl implements PatientService {
         patientMapper.insert(p);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
         return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
+    }
+
+    private void validateAccountForSmsScene(String phone, SmsCodeScene scene) {
+        Patient exist = patientMapper.selectOne(
+                new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, phone));
+        if (scene == SmsCodeScene.REGISTER) {
+            if (exist != null) {
+                throw new BusinessException(ErrorCode.PATIENT_PHONE_EXISTS);
+            }
+            return;
+        }
+        // LOGIN 与 RESET_PASSWORD 均要求账号已注册且未被禁用
+        if (exist == null) {
+            throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND, "该手机号未注册，请先注册");
+        }
+        if (Integer.valueOf(0).equals(exist.getStatus())) {
+            throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
+        }
     }
 
     private String validatePhone(String phone) {
@@ -75,12 +101,16 @@ public class PatientServiceImpl implements PatientService {
 
     @Override
     public LoginResponse loginByCode(LoginByCodeRequest req, String clientIp) {
-        String phone = req == null || req.getPhone() == null ? "" : req.getPhone().trim();
-        smsCodeService.verifyCode(phone, req == null ? null : req.getCode(), clientIp);
+        String phone = validatePhone(req == null ? null : req.getPhone());
+        smsCodeService.verifyCode(phone, req.getCode(), SmsCodeScene.LOGIN, clientIp);
         Patient p = patientMapper.selectOne(
                 new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, phone));
-        if (p == null) throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
-        if (p.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
+        if (p == null) {
+            throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND, "该手机号未注册，请先注册");
+        }
+        if (Integer.valueOf(0).equals(p.getStatus())) {
+            throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
+        }
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
         return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
     }
@@ -168,6 +198,35 @@ public class PatientServiceImpl implements PatientService {
         p.setPassword(passwordEncoder.encode(newPassword));
         patientMapper.updateById(p);
         AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, patientId);
+    }
+
+    @Override
+    public void resetPassword(ResetPasswordRequest req, String clientIp) {
+        String phone = validatePhone(req == null ? null : req.getPhone());
+        if (req.getNewPassword() == null || req.getNewPassword().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请输入新密码");
+        }
+        String newPassword = req.getNewPassword().trim();
+        if (newPassword.length() < 6) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "新密码长度不能少于 6 位");
+        }
+
+        smsCodeService.verifyCode(phone, req.getCode(), SmsCodeScene.RESET_PASSWORD, clientIp);
+
+        Patient p = patientMapper.selectOne(
+                new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, phone));
+        if (p == null) {
+            throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND, "该手机号未注册，请先注册");
+        }
+        if (Integer.valueOf(0).equals(p.getStatus())) {
+            throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
+        }
+
+        Patient update = new Patient();
+        update.setId(p.getId());
+        update.setPassword(passwordEncoder.encode(newPassword));
+        patientMapper.updateById(update);
+        AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, p.getId());
     }
 
     @Override

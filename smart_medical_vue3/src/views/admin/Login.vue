@@ -54,7 +54,7 @@ import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import { ArrowLeft, User, Lock } from '@element-plus/icons-vue'
 
-const form=ref({username:'',password:''}),
+const form=ref({username:'admin',password:'admin123'}),
     loading=ref(false),
     store=useUserStore(),
     router=useRouter()
