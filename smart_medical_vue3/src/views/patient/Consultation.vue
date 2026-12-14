@@ -8,9 +8,14 @@
         </div>
         <h2>在线图文问诊</h2>
         <p>预约编号 #{{ appointmentId }}</p>
-        <div class="ws-pill" :class="isCompleted ? 'completed' : (wsConnected ? 'online' : 'offline')">
+        <div
+          class="ws-pill"
+          :class="isCompleted ? 'completed' : (wsConnected ? 'online' : (wsReconnectFailed ? 'disconnected' : 'offline'))"
+        >
           <span class="ws-dot"></span>
-          <span>{{ isCompleted ? '问诊已结束' : (wsConnected ? '实时通道已连接' : '连接中...') }}</span>
+          <span>
+            {{ isCompleted ? '问诊已结束' : (wsConnected ? '实时通道已连接' : (wsReconnectFailed ? '连接已断开' : '连接中...')) }}
+          </span>
         </div>
       </div>
 
@@ -62,6 +67,12 @@
           <span v-if="isCompleted" class="sm-badge sm-badge-info">
             问诊已完成
           </span>
+          <template v-else-if="wsReconnectFailed">
+            <span class="sm-badge sm-badge-danger">连接已断开</span>
+            <el-button type="primary" plain size="small" @click="manualReconnect">
+              重新连接
+            </el-button>
+          </template>
           <span v-else class="sm-badge" :class="wsConnected ? 'sm-badge-success' : 'sm-badge-warning'">
             {{ wsConnected ? '实时在线' : '重连中' }}
           </span>
@@ -128,8 +139,12 @@
         </div>
       </footer>
       <footer class="composer-bar" v-else-if="isCompleted">
-        <div class="composer-inner" style="justify-content: center; color: #64748B; font-size: 13px; padding: 8px 0;">
-          本次问诊已结束，您可前往「我的病历」查看完整诊断与处方
+        <div class="composer-inner completed-footer">
+          <span>本次问诊已结束，您可查看本次完整电子病历与处方</span>
+          <el-button type="primary" size="small" @click="router.push('/patient/record/' + appointmentId)">
+            <el-icon><Document /></el-icon>
+            <span>查看电子病历与处方</span>
+          </el-button>
         </div>
       </footer>
     </section>
@@ -160,6 +175,7 @@ const inputText = ref('')
 const sending = ref(false)
 const loading = ref(true)
 const wsConnected = ref(false)
+const wsReconnectFailed = ref(false)
 const msgBox = ref<HTMLElement | null>(null)
 let ws: WebSocket | null = null
 let heartbeatTimer: number | null = null
@@ -173,6 +189,7 @@ const statusText = computed(() => {
   if (initError.value) return initError.value
   if (!consultationId.value) return '正在初始化问诊会话...'
   if (isCompleted.value) return '本次问诊已完成（仅可查看历史记录）'
+  if (wsReconnectFailed.value) return '实时通道连接已断开，请点击「重新连接」恢复'
   return wsConnected.value ? '医患实时消息通道已就绪' : '正在尝试重新连接实时通道...'
 })
 
@@ -235,21 +252,62 @@ function clearHeartbeat() {
   }
 }
 
+function disconnectWs() {
+  clearHeartbeat()
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  if (ws) {
+    ws.onclose = null
+    ws.onerror = null
+    ws.close()
+    ws = null
+  }
+  wsConnected.value = false
+}
+
+function handleConsultationFinished(notice?: string) {
+  const wasActive = !isCompleted.value
+  consultationStatus.value = 'COMPLETED'
+  wsReconnectFailed.value = false
+  disconnectWs()
+  if (wasActive) {
+    ElMessage.info(notice || '医生已结束本次问诊，您可以前往查看电子病历与处方')
+    load()
+  }
+}
+
+async function syncConsultationState() {
+  if (!consultationId.value) return
+  try {
+    const res = await patientApi.getConsultationByAppointment(appointmentId)
+    if (res?.data?.status === 'COMPLETED' && !isCompleted.value) {
+      handleConsultationFinished()
+      return
+    }
+  } catch { /* ignore */ }
+  await load()
+  if (!isCompleted.value && (!ws || ws.readyState !== WebSocket.OPEN)) {
+    wsReconnectFailed.value = false
+    reconnectAttempts = 0
+    connectWs()
+  }
+}
+
+function manualReconnect() {
+  if (isCompleted.value) return
+  wsReconnectFailed.value = false
+  reconnectAttempts = 0
+  syncConsultationState()
+}
+
 function connectWs() {
   if (unmounted || !consultationId.value || isCompleted.value) return
   const { token } = getAuthByPath(location.pathname)
   if (!token) return
 
-  clearHeartbeat()
-  if (ws) {
-    ws.onclose = null
-    ws.close()
-    ws = null
-  }
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
+  disconnectWs()
 
   const url = `${WS_BASE_URL}/ws/consultation/${consultationId.value}?token=${encodeURIComponent(token)}`
   try {
@@ -257,6 +315,7 @@ function connectWs() {
 
     ws.onopen = () => {
       wsConnected.value = true
+      wsReconnectFailed.value = false
       reconnectAttempts = 0
       clearHeartbeat()
       heartbeatTimer = window.setInterval(() => {
@@ -268,7 +327,11 @@ function connectWs() {
       try {
         if (e.data === 'pong' || e.data === 'ping') return
         const msg = JSON.parse(e.data)
-        if (!messages.value.some(m => m.id === msg.id)) {
+        if (msg?.type === 'SYSTEM' && msg?.event === 'CONSULTATION_FINISHED') {
+          handleConsultationFinished(msg.message)
+          return
+        }
+        if (msg && msg.id != null && !messages.value.some(m => m.id === msg.id)) {
           messages.value.push(msg)
           scrollBottom()
         }
@@ -277,12 +340,21 @@ function connectWs() {
       }
     }
 
-    ws.onclose = () => {
+    ws.onclose = (event: CloseEvent) => {
       wsConnected.value = false
       clearHeartbeat()
-      if (!unmounted && !isCompleted.value && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-        reconnectAttempts++
-        reconnectTimer = window.setTimeout(connectWs, 3000)
+      if (event.reason === 'CONSULTATION_FINISHED') {
+        handleConsultationFinished()
+        return
+      }
+      if (!unmounted && !isCompleted.value) {
+        if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttempts++
+          reconnectTimer = window.setTimeout(connectWs, 3000)
+        } else {
+          wsReconnectFailed.value = true
+          ElMessage.warning('实时消息通道已断开，请点击「重新连接」恢复')
+        }
       }
     }
 
@@ -305,7 +377,13 @@ async function send() {
     inputText.value = ''
     scrollBottom()
   } catch (e: any) {
-    showApiError(e, '消息发送失败')
+    const code = e?.response?.data?.code
+    const msg = String(e?.response?.data?.message || '')
+    if (code === 4004 || msg.includes('已结束')) {
+      handleConsultationFinished('本次问诊已结束，您可以前往查看电子病历与处方')
+    } else {
+      showApiError(e, '消息发送失败')
+    }
   } finally {
     sending.value = false
   }
@@ -315,8 +393,7 @@ function onVisibilityChange() {
   if (!document.hidden && consultationId.value) {
     if (visibilityDebounceTimer) clearTimeout(visibilityDebounceTimer)
     visibilityDebounceTimer = window.setTimeout(() => {
-      load()
-      if (!isCompleted.value && (!ws || ws.readyState !== WebSocket.OPEN)) connectWs()
+      syncConsultationState()
     }, 300)
   }
 }
@@ -427,8 +504,22 @@ onBeforeUnmount(() => {
   background: var(--sm-warning);
 }
 
+.ws-pill.disconnected .ws-dot {
+  background: var(--sm-danger);
+}
+
 .ws-pill.completed .ws-dot {
   background: var(--sm-info);
+}
+
+.completed-footer {
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  color: #475569;
+  font-size: 13px;
+  padding: 6px 0;
 }
 
 .info-body {

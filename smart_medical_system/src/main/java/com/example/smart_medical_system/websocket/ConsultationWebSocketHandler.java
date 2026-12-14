@@ -76,6 +76,9 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
         Consultation consultation = consultationMapper.selectById(cid);
         if (consultation == null || !"IN_PROGRESS".equals(consultation.getStatus())) {
             log.warn("Reject ws message for non-active consultation | consultationId={}", cid);
+            if (consultation != null && "COMPLETED".equals(consultation.getStatus())) {
+                sendConsultationFinishedToSession(safeSender != null ? safeSender : session, cid, consultation.getEndTime());
+            }
             return;
         }
 
@@ -126,6 +129,62 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
         TextMessage broadcast = new TextMessage(json);
         for (WebSocketSession s : room.values()) {
             sendSafely(s, broadcast);
+        }
+    }
+
+    public void broadcastConsultationFinished(Long consultationId, LocalDateTime endTime) {
+        if (consultationId == null) {
+            return;
+        }
+        String key = String.valueOf(consultationId);
+        Map<String, WebSocketSession> room = rooms.remove(key);
+        if (room == null || room.isEmpty()) {
+            log.debug("Broadcast consultation finished but no active room | consultationId={}", consultationId);
+            return;
+        }
+        TextMessage eventMessage = buildConsultationFinishedMessage(consultationId, endTime);
+        if (eventMessage == null) {
+            return;
+        }
+        log.info("Broadcast consultation finished | consultationId={} | roomSize={}", consultationId, room.size());
+        CloseStatus finishedClose = new CloseStatus(CloseStatus.NORMAL.getCode(), "CONSULTATION_FINISHED");
+        for (WebSocketSession s : room.values()) {
+            sendSafely(s, eventMessage);
+            closeSafely(s, finishedClose);
+        }
+    }
+
+    private void sendConsultationFinishedToSession(WebSocketSession session, Long consultationId, LocalDateTime endTime) {
+        TextMessage eventMessage = buildConsultationFinishedMessage(consultationId, endTime);
+        if (eventMessage != null) {
+            sendSafely(session, eventMessage);
+        }
+        closeSafely(session, new CloseStatus(CloseStatus.NORMAL.getCode(), "CONSULTATION_FINISHED"));
+    }
+
+    private TextMessage buildConsultationFinishedMessage(Long consultationId, LocalDateTime endTime) {
+        Map<String, Object> payload = Map.of(
+                "type", "SYSTEM",
+                "event", "CONSULTATION_FINISHED",
+                "consultationId", consultationId,
+                "status", "COMPLETED",
+                "endTime", (endTime != null ? endTime : LocalDateTime.now()).toString(),
+                "message", "医生已结束本次问诊，您可以前往查看电子病历与处方"
+        );
+        try {
+            return new TextMessage(objectMapper.writeValueAsString(payload));
+        } catch (IOException e) {
+            log.error("Serialize consultation finished event failed | consultationId={}", consultationId, e);
+            return null;
+        }
+    }
+
+    private void closeSafely(WebSocketSession session, CloseStatus status) {
+        if (session == null || !session.isOpen()) return;
+        try {
+            session.close(status);
+        } catch (Exception e) {
+            log.debug("WebSocket close ignored | sessionId={} | err={}", session.getId(), e.getMessage());
         }
     }
 

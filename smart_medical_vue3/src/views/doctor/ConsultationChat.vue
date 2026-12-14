@@ -14,6 +14,10 @@
         </div>
         <div class="pane-actions">
           <span v-if="isCompleted" class="sm-badge sm-badge-info">问诊已完成</span>
+          <template v-else-if="wsReconnectFailed">
+            <span class="sm-badge sm-badge-danger">连接已断开</span>
+            <el-button size="small" type="primary" plain @click="manualReconnect">重新连接</el-button>
+          </template>
           <span v-else class="sm-badge" :class="wsConnected ? 'sm-badge-success' : 'sm-badge-warning'">
             {{ wsConnected ? '实时通道在线' : '连接中...' }}
           </span>
@@ -263,6 +267,7 @@ const patientName = ref('')
 const consultationStatus = ref<string>('IN_PROGRESS')
 const isCompleted = ref(false)
 const wsConnected = ref(false)
+const wsReconnectFailed = ref(false)
 let ws: WebSocket | null = null
 let heartbeatTimer: number | null = null
 let reconnectTimer: number | null = null
@@ -376,21 +381,56 @@ function clearHeartbeat() {
   }
 }
 
+function disconnectWs() {
+  clearHeartbeat()
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  if (ws) {
+    ws.onclose = null
+    ws.onerror = null
+    ws.close()
+    ws = null
+  }
+  wsConnected.value = false
+}
+
+function handleConsultationFinished() {
+  consultationStatus.value = 'COMPLETED'
+  isCompleted.value = true
+  wsReconnectFailed.value = false
+  disconnectWs()
+}
+
+async function syncConsultationState() {
+  if (!consultationId.value) return
+  await loadConsultation()
+  await loadMessages()
+  if (isCompleted.value) {
+    disconnectWs()
+    return
+  }
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    wsReconnectFailed.value = false
+    reconnectAttempts = 0
+    connectWs()
+  }
+}
+
+function manualReconnect() {
+  if (isCompleted.value) return
+  wsReconnectFailed.value = false
+  reconnectAttempts = 0
+  syncConsultationState()
+}
+
 function connectWs() {
   if (unmounted || !consultationId.value || isCompleted.value) return
   const { token } = getAuthByPath(location.pathname)
   if (!token) return
 
-  clearHeartbeat()
-  if (ws) {
-    ws.onclose = null
-    ws.close()
-    ws = null
-  }
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
+  disconnectWs()
 
   const url = `${WS_BASE_URL}/ws/consultation/${consultationId.value}?token=${encodeURIComponent(token)}`
   try {
@@ -398,6 +438,7 @@ function connectWs() {
 
     ws.onopen = () => {
       wsConnected.value = true
+      wsReconnectFailed.value = false
       reconnectAttempts = 0
       clearHeartbeat()
       heartbeatTimer = window.setInterval(() => {
@@ -409,7 +450,14 @@ function connectWs() {
       try {
         if (e.data === 'pong' || e.data === 'ping') return
         const msg = JSON.parse(e.data)
-        if (!messages.value.some(m => m.id === msg.id)) {
+        if (msg?.type === 'SYSTEM' && msg?.event === 'CONSULTATION_FINISHED') {
+          if (!isCompleted.value) {
+            handleConsultationFinished()
+            ElMessage.info('本次问诊已结束')
+          }
+          return
+        }
+        if (msg && msg.id != null && !messages.value.some(m => m.id === msg.id)) {
           messages.value.push(msg)
           scrollBottom()
         }
@@ -418,12 +466,21 @@ function connectWs() {
       }
     }
 
-    ws.onclose = () => {
+    ws.onclose = (event: CloseEvent) => {
       wsConnected.value = false
       clearHeartbeat()
-      if (!unmounted && !isCompleted.value && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-        reconnectAttempts++
-        reconnectTimer = window.setTimeout(connectWs, 3000)
+      if (event.reason === 'CONSULTATION_FINISHED') {
+        handleConsultationFinished()
+        return
+      }
+      if (!unmounted && !isCompleted.value) {
+        if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttempts++
+          reconnectTimer = window.setTimeout(connectWs, 3000)
+        } else {
+          wsReconnectFailed.value = true
+          ElMessage.warning('实时消息通道已断开，请点击「重新连接」恢复')
+        }
       }
     }
 
@@ -514,6 +571,7 @@ async function finishConsultation() {
     })
     finishing.value = true
     await doctorApi.finishConsultation(consultationId.value)
+    handleConsultationFinished()
     ElMessage.success('问诊已完成')
     router.push('/doctor/consultations')
   } catch (e: any) {
@@ -529,8 +587,7 @@ function onVisibilityChange() {
   if (!document.hidden && consultationId.value) {
     if (visibilityDebounceTimer) clearTimeout(visibilityDebounceTimer)
     visibilityDebounceTimer = window.setTimeout(() => {
-      loadMessages()
-      if (!isCompleted.value && (!ws || ws.readyState !== WebSocket.OPEN)) connectWs()
+      syncConsultationState()
     }, 300)
   }
 }

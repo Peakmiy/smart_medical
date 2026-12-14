@@ -129,6 +129,18 @@ public class ConsultationServiceImpl implements ConsultationService {
                     .set(Appointment::getStatus, "COMPLETED")
                     .set(Appointment::getUpdateTime, now));
         }
+
+        // 事务提交后再推送问诊结束事件，确保前端收到通知后查到的状态已是 COMPLETED
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    wsHandler.broadcastConsultationFinished(consultationId, now);
+                }
+            });
+        } else {
+            wsHandler.broadcastConsultationFinished(consultationId, now);
+        }
     }
 
     @Override
