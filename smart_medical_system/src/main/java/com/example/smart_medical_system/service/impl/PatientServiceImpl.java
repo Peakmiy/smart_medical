@@ -16,7 +16,7 @@ import com.example.smart_medical_system.enums.GenderEnum;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.PatientService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -32,24 +32,23 @@ import static com.example.smart_medical_system.config.RedisContents.LOGIN_CODE_K
 public class PatientServiceImpl implements PatientService {
     private final PatientMapper patientMapper;
     private final PasswordEncoder passwordEncoder;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
 
     @Override
     public void sendCode(String phone) {
         String cooldownKey = LOGIN_CODE_COOL_DOWN_KEY + phone;
-        if (Boolean.TRUE.equals(redisTemplate.hasKey(cooldownKey)))
+        if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(cooldownKey)))
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码发送过于频繁，请 60 秒后再试");
         String code = String.format("%06d", new Random().nextInt(1_000_000));
-        redisTemplate.opsForValue().set(LOGIN_CODE_KEY + phone, code, Duration.ofMinutes(5));
-        redisTemplate.opsForValue().set(cooldownKey, "1", Duration.ofSeconds(60));
+        stringRedisTemplate.opsForValue().set(LOGIN_CODE_KEY + phone, code, Duration.ofMinutes(5));
+        stringRedisTemplate.opsForValue().set(cooldownKey, "1", Duration.ofSeconds(60));
         System.out.println("=== Verification code for " + phone + ": " + code + " ===");
     }
 
     @Override
     public LoginResponse register(RegisterRequest req) {
         String key = LOGIN_CODE_KEY + req.getPhone();
-        Object raw = redisTemplate.opsForValue().get(key);
-        String storedCode = raw == null ? null : String.valueOf(raw);
+        String storedCode = stringRedisTemplate.opsForValue().get(key);
         if (storedCode == null || !storedCode.equals(req.getCode().trim()))
             throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
         Patient exist = patientMapper.selectOne(
@@ -61,7 +60,7 @@ public class PatientServiceImpl implements PatientService {
         p.setGender(GenderEnum.UNKNOWN.getCode());
         p.setStatus(1);
         patientMapper.insert(p);
-        redisTemplate.delete(key);
+        stringRedisTemplate.delete(key);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
         return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
     }
@@ -80,15 +79,14 @@ public class PatientServiceImpl implements PatientService {
     @Override
     public LoginResponse loginByCode(LoginByCodeRequest req) {
         String key = LOGIN_CODE_KEY + req.getPhone();
-        Object raw = redisTemplate.opsForValue().get(key);
-        String storedCode = raw == null ? null : String.valueOf(raw);
+        String storedCode = stringRedisTemplate.opsForValue().get(key);
         if (storedCode == null || !storedCode.equals(req.getCode().trim()))
             throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
         Patient p = patientMapper.selectOne(
                 new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, req.getPhone()));
         if (p == null) throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
         if (p.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
-        redisTemplate.delete(key);
+        stringRedisTemplate.delete(key);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
         return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
     }
