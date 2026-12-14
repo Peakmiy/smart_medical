@@ -1,11 +1,14 @@
 package com.example.smart_medical_system.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Consultation;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ChatMessageMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
@@ -23,10 +26,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -116,5 +124,85 @@ class ConsultationServiceImplTest {
 
         assertEquals(ErrorCode.CONSULTATION_NOT_FOUND.getCode(), ex.getCode());
         verify(wsHandler, never()).broadcastConsultationFinished(any(), any());
+    }
+
+    @Test
+    void listByDoctor_fillsPatientAndAppointmentInfoAndFiltersByDate() {
+        LocalDate targetDate = LocalDate.of(2026, 12, 14);
+
+        Appointment matched = new Appointment();
+        matched.setId(40L);
+        matched.setAppointmentDate(targetDate);
+        matched.setPeriod("AM");
+
+        Consultation c1 = new Consultation();
+        c1.setId(18L);
+        c1.setAppointmentId(40L);
+        c1.setDoctorId(7L);
+        c1.setPatientId(1L);
+        c1.setStatus("IN_PROGRESS");
+
+        Page<Consultation> pageResult = new Page<>(1, 20, 1);
+        pageResult.setRecords(List.of(c1));
+
+        Patient p1 = new Patient();
+        p1.setId(1L);
+        p1.setName("张小明");
+        p1.setGender(1);
+        p1.setAge(28);
+
+        when(appointmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(matched));
+        when(consultationMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(pageResult);
+        when(patientMapper.selectBatchIds(any())).thenReturn(List.of(p1));
+        when(appointmentMapper.selectBatchIds(any())).thenReturn(List.of(matched));
+
+        Page<Consultation> res = consultationService.listByDoctor(7L, targetDate, 1, 20);
+
+        assertEquals(1, res.getRecords().size());
+        Consultation item = res.getRecords().get(0);
+        assertEquals("张小明", item.getPatientName());
+        assertEquals(1, item.getPatientGender());
+        assertEquals(28, item.getPatientAge());
+        assertEquals(targetDate, item.getAppointmentDate());
+        assertEquals("AM", item.getAppointmentPeriod());
+    }
+
+    @Test
+    void listByDoctor_returnsEmptyPageImmediatelyWhenNoAppointmentMatchesDate() {
+        LocalDate targetDate = LocalDate.of(2026, 12, 30);
+        when(appointmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+
+        Page<Consultation> res = consultationService.listByDoctor(7L, targetDate, 1, 20);
+
+        assertEquals(0, res.getTotal());
+        assertTrue(res.getRecords().isEmpty());
+        verify(consultationMapper, never()).selectPage(any(), any());
+    }
+
+    @Test
+    void listByDoctor_fallsBackToMaskedPhoneWhenPatientNameBlank() {
+        Consultation c1 = new Consultation();
+        c1.setId(19L);
+        c1.setAppointmentId(41L);
+        c1.setDoctorId(7L);
+        c1.setPatientId(2L);
+
+        Page<Consultation> pageResult = new Page<>(1, 20, 1);
+        pageResult.setRecords(List.of(c1));
+
+        Patient p2 = new Patient();
+        p2.setId(2L);
+        p2.setName(null);
+        p2.setPhone("13800138000");
+
+        when(consultationMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(pageResult);
+        when(patientMapper.selectBatchIds(any())).thenReturn(List.of(p2));
+        when(appointmentMapper.selectBatchIds(any())).thenReturn(Collections.emptyList());
+
+        Page<Consultation> res = consultationService.listByDoctor(7L, null, 1, 20);
+
+        assertEquals("用户138****8000", res.getRecords().get(0).getPatientName());
+        assertNull(res.getRecords().get(0).getPatientGender());
+        assertNull(res.getRecords().get(0).getPatientAge());
     }
 }

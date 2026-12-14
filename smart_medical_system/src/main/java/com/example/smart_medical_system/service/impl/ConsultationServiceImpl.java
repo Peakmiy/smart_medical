@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -50,11 +51,35 @@ public class ConsultationServiceImpl implements ConsultationService {
 
     @Override
     public Page<Consultation> listByDoctor(Long doctorId, int page, int size) {
-        Page<Consultation> result = consultationMapper.selectPage(new Page<>(page, size),
-                new LambdaQueryWrapper<Consultation>()
-                        .eq(Consultation::getDoctorId, doctorId)
-                        .orderByDesc(Consultation::getCreateTime));
-        fillPatientNames(result.getRecords());
+        return listByDoctor(doctorId, null, page, size);
+    }
+
+    @Override
+    public Page<Consultation> listByDoctor(Long doctorId, LocalDate appointmentDate, int page, int size) {
+        LambdaQueryWrapper<Consultation> qw = new LambdaQueryWrapper<Consultation>()
+                .eq(Consultation::getDoctorId, doctorId);
+        if (appointmentDate != null) {
+            List<Appointment> matchedAppointments = appointmentMapper.selectList(
+                    new LambdaQueryWrapper<Appointment>()
+                            .select(Appointment::getId)
+                            .eq(Appointment::getDoctorId, doctorId)
+                            .eq(Appointment::getAppointmentDate, appointmentDate));
+            if (matchedAppointments == null || matchedAppointments.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+            List<Long> matchedIds = matchedAppointments.stream()
+                    .map(Appointment::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+            if (matchedIds.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+            qw.in(Consultation::getAppointmentId, matchedIds);
+        }
+        qw.orderByDesc(Consultation::getCreateTime);
+        Page<Consultation> result = consultationMapper.selectPage(new Page<>(page, size), qw);
+        fillPatientInfo(result.getRecords());
+        fillAppointmentInfo(result.getRecords());
         return result;
     }
 
@@ -232,26 +257,78 @@ public class ConsultationServiceImpl implements ConsultationService {
     private void fillPatientName(Consultation c) {
         if (c == null || c.getPatientId() == null) return;
         Patient patient = patientMapper.selectById(c.getPatientId());
-        if (patient != null && patient.getName() != null && !patient.getName().isBlank()) {
-            c.setPatientName(patient.getName().trim());
+        c.setPatientName(resolvePatientDisplayName(patient, c.getPatientId()));
+        if (patient != null) {
+            c.setPatientGender(patient.getGender());
+            c.setPatientAge(patient.getAge());
         }
     }
 
-    private void fillPatientNames(List<Consultation> list) {
+    private void fillPatientInfo(List<Consultation> list) {
         if (list == null || list.isEmpty()) return;
         Set<Long> patientIds = list.stream()
                 .map(Consultation::getPatientId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        if (patientIds.isEmpty()) return;
-        Map<Long, String> nameMap = patientMapper.selectBatchIds(patientIds).stream()
-                .filter(p -> p.getName() != null && !p.getName().isBlank())
-                .collect(Collectors.toMap(Patient::getId, p -> p.getName().trim(), (a, b) -> a));
-        for (Consultation c : list) {
-            if (c.getPatientId() != null) {
-                c.setPatientName(nameMap.get(c.getPatientId()));
+        Map<Long, Patient> patientMap = new HashMap<>();
+        if (!patientIds.isEmpty()) {
+            List<Patient> patients = patientMapper.selectBatchIds(patientIds);
+            if (patients != null) {
+                for (Patient p : patients) {
+                    if (p != null && p.getId() != null) {
+                        patientMap.put(p.getId(), p);
+                    }
+                }
             }
         }
+        for (Consultation c : list) {
+            Long pid = c.getPatientId();
+            Patient p = pid == null ? null : patientMap.get(pid);
+            c.setPatientName(resolvePatientDisplayName(p, pid));
+            if (p != null) {
+                c.setPatientGender(p.getGender());
+                c.setPatientAge(p.getAge());
+            }
+        }
+    }
+
+    private void fillAppointmentInfo(List<Consultation> list) {
+        if (list == null || list.isEmpty()) return;
+        Set<Long> appointmentIds = list.stream()
+                .map(Consultation::getAppointmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (appointmentIds.isEmpty()) return;
+        List<Appointment> appointments = appointmentMapper.selectBatchIds(appointmentIds);
+        if (appointments == null || appointments.isEmpty()) return;
+        Map<Long, Appointment> apptMap = new HashMap<>();
+        for (Appointment a : appointments) {
+            if (a != null && a.getId() != null) {
+                apptMap.put(a.getId(), a);
+            }
+        }
+        for (Consultation c : list) {
+            if (c.getAppointmentId() == null) continue;
+            Appointment a = apptMap.get(c.getAppointmentId());
+            if (a != null) {
+                c.setAppointmentDate(a.getAppointmentDate());
+                c.setAppointmentPeriod(a.getPeriod());
+            }
+        }
+    }
+
+    private String resolvePatientDisplayName(Patient p, Long patientId) {
+        if (p != null && p.getName() != null && !p.getName().isBlank()) {
+            return p.getName().trim();
+        }
+        if (p != null && p.getPhone() != null && !p.getPhone().isBlank()) {
+            String trimmed = p.getPhone().trim();
+            if (trimmed.length() >= 7) {
+                return "用户" + trimmed.substring(0, 3) + "****" + trimmed.substring(trimmed.length() - 4);
+            }
+            return "用户" + trimmed;
+        }
+        return patientId != null ? "患者 #" + patientId : null;
     }
 
     private void fillSenderNames(List<ChatMessage> messages) {

@@ -6,7 +6,7 @@
         <div class="doc-badge-avatar">
           <DepartmentIcon icon-key="general-practice" :size="30" />
         </div>
-        <h2>在线图文问诊</h2>
+        <h2>在线问诊</h2>
         <p>预约编号 #{{ appointmentId }}</p>
         <div
           class="ws-pill"
@@ -190,7 +190,7 @@ const statusText = computed(() => {
   if (!consultationId.value) return '正在初始化问诊会话...'
   if (isCompleted.value) return '本次问诊已完成（仅可查看历史记录）'
   if (wsReconnectFailed.value) return '实时通道连接已断开，请点击「重新连接」恢复'
-  return wsConnected.value ? '医患实时消息通道已就绪' : '正在尝试重新连接实时通道...'
+  return wsConnected.value ? '实时问诊消息通道已就绪' : '正在尝试重新连接实时通道...'
 })
 
 function formatPeriod(period?: string) {

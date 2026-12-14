@@ -74,7 +74,7 @@
         <img class="brand-logo" src="@/assets/logo.jpg" alt="智慧医疗" />
         <div class="brand-titles">
           <span class="brand-name">智慧医疗</span>
-          <span class="brand-en">患者服务平台</span>
+          <span class="brand-en">用户服务平台</span>
         </div>
       </div>
       <div class="drawer-links">

@@ -10,9 +10,12 @@ import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+
+import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/doctor")
@@ -70,9 +73,11 @@ public class DoctorController {
 
     @GetMapping("/appointments")
     public Result<?> listAppointments(@RequestParam(required = false) String status,
+                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate appointmentDate,
                                        @RequestParam(defaultValue = "1") int page,
                                        @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(appointmentService.listByDoctor(AuthContext.getCurrentUserId(), status, page, size));
+        return Result.ok(appointmentService.listByDoctor(
+                AuthContext.getCurrentUserId(), status, appointmentDate, page, size));
     }
 
     @GetMapping("/statistics/appointments/trend")
@@ -87,9 +92,11 @@ public class DoctorController {
     }
 
     @GetMapping("/consultations")
-    public Result<?> listConsultations(@RequestParam(defaultValue = "1") int page,
+    public Result<?> listConsultations(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate appointmentDate,
+                                        @RequestParam(defaultValue = "1") int page,
                                         @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(consultationService.listByDoctor(AuthContext.getCurrentUserId(), page, size));
+        return Result.ok(consultationService.listByDoctor(
+                AuthContext.getCurrentUserId(), appointmentDate, page, size));
     }
 
     @PutMapping("/consultations/{id}/finish")

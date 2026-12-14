@@ -3,17 +3,20 @@ package com.example.smart_medical_system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Doctor;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
+import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
@@ -56,6 +59,8 @@ class AppointmentServiceImplTest {
     @Mock
     private ConsultationMapper consultationMapper;
     @Mock
+    private PatientMapper patientMapper;
+    @Mock
     private ScheduleCacheService scheduleCacheService;
     @Mock
     private AppointmentDelayQueueService delayQueueService;
@@ -88,6 +93,7 @@ class AppointmentServiceImplTest {
                 doctorMapper,
                 departmentMapper,
                 consultationMapper,
+                patientMapper,
                 scheduleCacheService,
                 delayQueueService,
                 appointmentLockService,
@@ -295,5 +301,66 @@ class AppointmentServiceImplTest {
         assertEquals(1, count);
         verify(scheduleCacheService).evict(7L, date);
         verify(delayQueueService).remove(104L);
+    }
+
+    @Test
+    void listByDoctor_fillsPatientInfoWithFallbackAndSupportsDateFilter() {
+        LocalDate targetDate = LocalDate.of(2026, 12, 14);
+
+        Appointment a1 = new Appointment();
+        a1.setId(40L);
+        a1.setDoctorId(7L);
+        a1.setPatientId(1L);
+        a1.setAppointmentDate(targetDate);
+        a1.setPeriod("AM");
+
+        Appointment a2 = new Appointment();
+        a2.setId(41L);
+        a2.setDoctorId(7L);
+        a2.setPatientId(2L);
+        a2.setAppointmentDate(targetDate);
+        a2.setPeriod("PM");
+
+        Appointment a3 = new Appointment();
+        a3.setId(42L);
+        a3.setDoctorId(7L);
+        a3.setPatientId(3L);
+        a3.setAppointmentDate(targetDate);
+        a3.setPeriod("PM");
+
+        Page<Appointment> pageResult = new Page<>(1, 20, 3);
+        pageResult.setRecords(List.of(a1, a2, a3));
+
+        Patient p1 = new Patient();
+        p1.setId(1L);
+        p1.setName("张小明");
+        p1.setGender(1);
+        p1.setAge(28);
+        p1.setPhone("13800001001");
+
+        Patient p2 = new Patient();
+        p2.setId(2L);
+        p2.setName("  ");
+        p2.setGender(2);
+        p2.setAge(null);
+        p2.setPhone("13912345678");
+
+        when(appointmentMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(pageResult);
+        when(patientMapper.selectBatchIds(any())).thenReturn(List.of(p1, p2));
+
+        Page<Appointment> res = appointmentService.listByDoctor(7L, "PAID", targetDate, 1, 20);
+
+        assertEquals(3, res.getRecords().size());
+        assertEquals("张小明", res.getRecords().get(0).getPatientName());
+        assertEquals(1, res.getRecords().get(0).getPatientGender());
+        assertEquals(28, res.getRecords().get(0).getPatientAge());
+
+        assertEquals("用户139****5678", res.getRecords().get(1).getPatientName());
+        assertEquals(2, res.getRecords().get(1).getPatientGender());
+        assertNull(res.getRecords().get(1).getPatientAge());
+
+        assertEquals("患者 #3", res.getRecords().get(2).getPatientName());
+        assertNull(res.getRecords().get(2).getPatientGender());
+        assertNull(res.getRecords().get(2).getPatientAge());
     }
 }

@@ -417,7 +417,7 @@
           <div class="slots-notice">
             <el-icon><InfoFilled /></el-icon>
             <span>
-              提交预约后将为您锁定号源 <strong>15 分钟</strong>，超时未支付将自动释放；完成支付且医生接诊后即可进入在线图文问诊。
+              提交预约后将为您锁定号源 <strong>15 分钟</strong>，超时未支付将自动释放；完成支付且医生接诊后即可进入在线问诊。
             </span>
           </div>
         </aside>

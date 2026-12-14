@@ -9,9 +9,9 @@
           <img class="logo" src="@/assets/logo.jpg" alt="智慧医疗" />
         </div>
         <h1 class="brand-title">智慧医疗</h1>
-        <p class="brand-subtitle">SMART MEDICAL · 患者服务门户</p>
+        <p class="brand-subtitle">SMART MEDICAL · 用户服务门户</p>
         <div class="health-bar"><div class="health-pulse"></div></div>
-        <p class="brand-desc">AI 智能导诊、在线预约挂号与实时图文问诊，打造便捷可信赖的数字化就医体验</p>
+        <p class="brand-desc">AI 智能导诊、在线预约挂号与实时在线问诊，打造便捷可信赖的数字化就医体验</p>
         <div class="brand-highlights">
           <div class="highlight-item">
             <span class="dot"></span>
@@ -23,16 +23,16 @@
           </div>
           <div class="highlight-item">
             <span class="dot"></span>
-            <span>医患实时问诊与电子病历处方</span>
+            <span>在线实时问诊与电子病历处方</span>
           </div>
         </div>
       </div>
 
       <div class="form-side">
         <div class="form-head">
-          <span class="portal-pill">患者登录</span>
+          <span class="portal-pill">用户登录</span>
           <h2 class="form-title">欢迎回来</h2>
-          <p class="form-subtitle">请使用手机号登录您的患者账号</p>
+          <p class="form-subtitle">请使用手机号登录您的账号</p>
         </div>
 
         <el-form
@@ -79,7 +79,7 @@
         </el-form>
 
         <div class="link-row">
-          <span class="link-text">还没有患者账号？</span>
+          <span class="link-text">还没有账号？</span>
           <span class="link-action" @click="router.push('/patient/register')">立即注册新账号</span>
         </div>
 

@@ -187,8 +187,8 @@ const banners = [
   },
   {
     tag: '在线问诊',
-    title: '医患实时沟通，电子病历随时查',
-    desc: '预约支付后即可与医生在线图文沟通，诊疗结束后完整留存病历与处方',
+    title: '在线实时沟通，电子病历随时查',
+    desc: '预约支付后即可与医生在线沟通，诊疗结束后完整留存病历与处方',
     to: '/patient/appointments',
     gradient: 'linear-gradient(135deg, #0369A1 0%, #0EA5E9 100%)'
   }

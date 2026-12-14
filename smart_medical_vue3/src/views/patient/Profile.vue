@@ -108,7 +108,7 @@
           <div class="security-row">
             <div>
               <div class="sec-title">登录密码</div>
-              <div class="sec-desc">用于患者端账号手机号密码登录</div>
+              <div class="sec-desc">用于用户端账号手机号密码登录</div>
             </div>
             <el-button plain type="primary" @click="showPwd = true">修改密码</el-button>
           </div>

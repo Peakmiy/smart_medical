@@ -5,6 +5,8 @@ import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.dto.AppointmentVO;
 import com.example.smart_medical_system.entity.Appointment;
 
+import java.time.LocalDate;
+
 public interface AppointmentService {
 
     Appointment create(Long patientId, AppointmentCreateRequest req);
@@ -18,6 +20,8 @@ public interface AppointmentService {
     Page<AppointmentVO> listByPatientWithDetail(Long patientId, String status, int page, int size);
 
     Page<Appointment> listByDoctor(Long doctorId, String status, int page, int size);
+
+    Page<Appointment> listByDoctor(Long doctorId, String status, LocalDate appointmentDate, int page, int size);
 
     void confirmAppointment(Long appointmentId, Long doctorId);
 

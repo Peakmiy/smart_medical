@@ -21,4 +21,10 @@ public class Appointment {
     private LocalDateTime payTime;
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
+    @TableField(exist = false)
+    private String patientName;
+    @TableField(exist = false)
+    private Integer patientGender;
+    @TableField(exist = false)
+    private Integer patientAge;
 }

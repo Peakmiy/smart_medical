@@ -15,7 +15,7 @@ export function maskPhone(phone?: string | null): string {
  */
 export function formatDefaultPatientName(phone?: string | null): string {
   const masked = maskPhone(phone)
-  return masked ? `用户${masked}` : '患者用户'
+  return masked ? `用户${masked}` : '用户'
 }
 
 /**
@@ -24,7 +24,7 @@ export function formatDefaultPatientName(phone?: string | null): string {
 export function isDefaultPatientDisplayName(displayName?: string | null): boolean {
   const trimmed = String(displayName || '').trim()
   if (!trimmed) return true
-  if (trimmed === '患者用户' || trimmed === '患者朋友') return true
+  if (trimmed === '用户' || trimmed === '患者用户' || trimmed === '患者朋友') return true
   if (/^1\d{10}$/.test(trimmed)) return true
   if (/^用户\d{3}\*{4}\d{4}$/.test(trimmed)) return true
   if (/^用户\d+$/.test(trimmed)) return true
@@ -32,13 +32,16 @@ export function isDefaultPatientDisplayName(displayName?: string | null): boolea
 }
 
 /**
- * 格式化患者端展示名（兼容旧 localStorage 中缓存的未脱敏手机号）
+ * 格式化用户端展示名（兼容旧 localStorage 中缓存的未脱敏手机号及旧默认称谓）
  */
 export function formatPatientDisplayName(rawName?: string | null, phone?: string | null): string {
   const trimmed = String(rawName || '').trim()
   if (trimmed) {
     if (/^1\d{10}$/.test(trimmed)) {
       return formatDefaultPatientName(trimmed)
+    }
+    if (trimmed === '患者用户' || trimmed === '患者朋友') {
+      return formatDefaultPatientName(phone)
     }
     return trimmed
   }

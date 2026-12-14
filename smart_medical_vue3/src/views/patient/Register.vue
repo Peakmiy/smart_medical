@@ -20,7 +20,7 @@
           <span>返回登录</span>
         </div>
 
-        <h2 class="form-title">创建患者账号</h2>
+        <h2 class="form-title">创建用户账号</h2>
         <p class="form-subtitle">填写手机号并验证即可快速注册</p>
 
         <el-form

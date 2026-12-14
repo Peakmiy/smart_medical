@@ -16,29 +16,66 @@
           <el-tab-pane label="就诊中" name="IN_PROGRESS" />
           <el-tab-pane label="已完成" name="COMPLETED" />
         </el-tabs>
-        <span class="total-badge">共 {{ list.length }} 条记录</span>
+
+        <div class="date-filter-group">
+          <el-button-group size="small" class="quick-date-btns">
+            <el-button :type="!selectedDate ? 'primary' : 'default'" @click="setDateFilter(null)">
+              全部日期
+            </el-button>
+            <el-button :type="selectedDate === todayStr ? 'primary' : 'default'" @click="setDateFilter(todayStr)">
+              今天
+            </el-button>
+          </el-button-group>
+
+          <el-date-picker
+            v-model="selectedDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="按预约就诊日期筛选"
+            clearable
+            size="small"
+            class="date-picker"
+          />
+
+          <span class="total-badge">共 {{ total }} 条记录</span>
+        </div>
       </div>
 
       <el-table :data="list" v-loading="loading" stripe style="width: 100%">
-        <el-table-column prop="id" label="预约编号" width="110">
+        <el-table-column prop="id" label="预约编号" width="100">
           <template #default="{ row }">
             <strong>#{{ row.id }}</strong>
           </template>
         </el-table-column>
-        <el-table-column prop="appointmentDate" label="就诊日期" min-width="140" />
-        <el-table-column prop="period" label="就诊时段" width="120">
+
+        <el-table-column label="患者" min-width="200">
+          <template #default="{ row }">
+            <div class="patient-cell">
+              <div class="patient-avatar">{{ patientAvatarChar(row) }}</div>
+              <div class="patient-info">
+                <span class="patient-name">{{ formatPatientName(row) }}</span>
+                <span v-if="formatPatientMeta(row)" class="patient-meta">
+                  {{ formatPatientMeta(row) }}
+                </span>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="appointmentDate" label="就诊日期" min-width="130" />
+        <el-table-column prop="period" label="就诊时段" width="110">
           <template #default="{ row }">
             <el-tag effect="plain" size="small">{{ formatPeriod(row.period) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="130">
+        <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
             <span class="sm-badge" :class="statusClass(row.status)">
               {{ statusText(row.status) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="220" align="right">
+        <el-table-column label="操作" width="200" align="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === 'PAID'"
@@ -73,17 +110,45 @@ import { Refresh } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { doctorApi } from '@/api/doctor'
 import { subscribeNotifications } from '@/utils/notificationSocket'
+import { getLocalTodayStr } from '@/utils/scheduleCalendar'
 
 const router = useRouter()
+const todayStr = getLocalTodayStr()
+
 const tab = ref('')
+const selectedDate = ref<string | null>(null)
 const list = ref<any[]>([])
+const total = ref(0)
 const loading = ref(false)
+let latestRequestId = 0
+
+function formatPatientName(row: any) {
+  const name = String(row?.patientName || '').trim()
+  if (name) return name
+  return row?.patientId ? `患者 #${row.patientId}` : '未知患者'
+}
+
+function patientAvatarChar(row: any) {
+  const name = String(row?.patientName || '').trim()
+  if (!name || name.startsWith('用户') || name.startsWith('患者')) return '患'
+  return name.charAt(0)
+}
+
+function formatPatientMeta(row: any) {
+  const parts: string[] = []
+  if (row?.patientGender === 1) parts.push('男')
+  else if (row?.patientGender === 2) parts.push('女')
+  if (row?.patientAge !== null && row?.patientAge !== undefined && row?.patientAge !== '') {
+    parts.push(`${row.patientAge}岁`)
+  }
+  return parts.join(' · ')
+}
 
 function formatPeriod(period?: string) {
   if (!period) return '-'
   const p = String(period).toUpperCase()
-  if (p === 'AM') return '上午'
-  if (p === 'PM') return '下午'
+  if (p === 'AM' || p === 'MORNING') return '上午'
+  if (p === 'PM' || p === 'AFTERNOON') return '下午'
   return period
 }
 
@@ -105,16 +170,29 @@ function statusClass(status: string) {
   return 'sm-badge-muted'
 }
 
+function setDateFilter(dateVal: string | null) {
+  selectedDate.value = dateVal
+}
+
 async function load(silent = false) {
+  const requestId = ++latestRequestId
   if (!silent) loading.value = true
   try {
-    const status = tab.value || undefined
-    const r = await doctorApi.getAppointments({ status, page: 1, size: 100 })
+    const params: Record<string, any> = {
+      page: 1,
+      size: 100
+    }
+    if (tab.value) params.status = tab.value
+    if (selectedDate.value) params.appointmentDate = selectedDate.value
+    const r = await doctorApi.getAppointments(params)
+    if (requestId !== latestRequestId) return
     list.value = r.data?.records || []
+    total.value = r.data?.total ?? list.value.length
   } catch (e) {
+    if (requestId !== latestRequestId) return
     console.error('[DoctorAppointments] load failed:', e)
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && requestId === latestRequestId) loading.value = false
   }
 }
 
@@ -153,7 +231,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
-watch(tab, () => load())
+watch([tab, selectedDate], () => load())
 </script>
 
 <style scoped>
@@ -165,6 +243,8 @@ watch(tab, () => load())
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
   margin-bottom: 16px;
 }
 
@@ -172,9 +252,64 @@ watch(tab, () => load())
   margin-bottom: 0;
 }
 
+.date-filter-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.date-picker {
+  width: 176px;
+}
+
 .total-badge {
   font-size: 13px;
   color: var(--sm-text-muted);
+  white-space: nowrap;
+}
+
+.patient-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.patient-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--sm-sky);
+  color: var(--sm-primary);
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.patient-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.patient-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sm-text);
+}
+
+.patient-meta {
+  font-size: 12px;
+  color: var(--sm-text-muted);
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border-light);
+  padding: 1px 7px;
+  border-radius: 999px;
 }
 
 .no-action {

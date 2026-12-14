@@ -3,7 +3,7 @@
     <div class="sm-page-head">
       <div>
         <h1>我的预约</h1>
-        <p>管理您的门诊挂号记录，在线支付并进入医患问诊</p>
+        <p>管理您的门诊挂号记录，在线支付并进入实时问诊</p>
       </div>
       <el-button type="primary" size="large" :icon="Plus" @click="router.push('/patient/departments')">
         新增预约挂号

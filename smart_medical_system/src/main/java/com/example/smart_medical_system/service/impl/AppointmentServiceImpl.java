@@ -12,11 +12,13 @@ import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
+import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
@@ -37,6 +39,8 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -50,6 +54,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final DoctorMapper doctorMapper;
     private final DepartmentMapper departmentMapper;
     private final ConsultationMapper consultationMapper;
+    private final PatientMapper patientMapper;
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentDelayQueueService delayQueueService;
     private final AppointmentLockService appointmentLockService;
@@ -219,11 +224,63 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public Page<Appointment> listByDoctor(Long doctorId, String status, int page, int size) {
+        return listByDoctor(doctorId, status, null, page, size);
+    }
+
+    @Override
+    public Page<Appointment> listByDoctor(Long doctorId, String status, LocalDate appointmentDate, int page, int size) {
         LambdaQueryWrapper<Appointment> qw = new LambdaQueryWrapper<>();
         qw.eq(Appointment::getDoctorId, doctorId);
         applyStatusFilter(qw, status);
+        if (appointmentDate != null) {
+            qw.eq(Appointment::getAppointmentDate, appointmentDate);
+        }
         qw.orderByDesc(Appointment::getCreateTime);
-        return appointmentMapper.selectPage(new Page<>(page, size), qw);
+        Page<Appointment> result = appointmentMapper.selectPage(new Page<>(page, size), qw);
+        fillPatientInfo(result.getRecords());
+        return result;
+    }
+
+    private void fillPatientInfo(List<Appointment> records) {
+        if (records == null || records.isEmpty()) return;
+        Set<Long> patientIds = records.stream()
+                .map(Appointment::getPatientId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Patient> patientMap = new HashMap<>();
+        if (!patientIds.isEmpty()) {
+            List<Patient> patients = patientMapper.selectBatchIds(patientIds);
+            if (patients != null) {
+                for (Patient p : patients) {
+                    if (p != null && p.getId() != null) {
+                        patientMap.put(p.getId(), p);
+                    }
+                }
+            }
+        }
+        for (Appointment appt : records) {
+            Long pid = appt.getPatientId();
+            Patient p = pid == null ? null : patientMap.get(pid);
+            appt.setPatientName(resolvePatientDisplayName(p, pid));
+            if (p != null) {
+                appt.setPatientGender(p.getGender());
+                appt.setPatientAge(p.getAge());
+            }
+        }
+    }
+
+    private String resolvePatientDisplayName(Patient p, Long patientId) {
+        if (p != null && p.getName() != null && !p.getName().isBlank()) {
+            return p.getName().trim();
+        }
+        if (p != null && p.getPhone() != null && !p.getPhone().isBlank()) {
+            String trimmed = p.getPhone().trim();
+            if (trimmed.length() >= 7) {
+                return "用户" + trimmed.substring(0, 3) + "****" + trimmed.substring(trimmed.length() - 4);
+            }
+            return "用户" + trimmed;
+        }
+        return patientId != null ? "患者 #" + patientId : null;
     }
 
     @Override

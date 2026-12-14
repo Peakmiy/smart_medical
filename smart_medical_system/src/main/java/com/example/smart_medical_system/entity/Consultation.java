@@ -21,4 +21,12 @@ public class Consultation {
     private LocalDateTime updateTime;
     @TableField(exist = false)
     private String patientName;
+    @TableField(exist = false)
+    private Integer patientGender;
+    @TableField(exist = false)
+    private Integer patientAge;
+    @TableField(exist = false)
+    private java.time.LocalDate appointmentDate;
+    @TableField(exist = false)
+    private String appointmentPeriod;
 }
