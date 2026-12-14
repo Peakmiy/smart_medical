@@ -11,6 +11,7 @@ import com.example.smart_medical_system.mapper.ChatMessageMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
+import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.websocket.ConsultationWebSocketHandler;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
@@ -49,6 +50,8 @@ class ConsultationServiceImplTest {
     @Mock
     private ConsultationWebSocketHandler wsHandler;
     @Mock
+    private RealtimeNotificationService realtimeNotificationService;
+    @Mock
     private TransactionTemplate transactionTemplate;
 
     @InjectMocks
@@ -80,6 +83,7 @@ class ConsultationServiceImplTest {
         verify(consultationMapper).update(isNull(), any(LambdaUpdateWrapper.class));
         verify(appointmentMapper).update(isNull(), any(LambdaUpdateWrapper.class));
         verify(wsHandler).broadcastConsultationFinished(eq(88L), any(LocalDateTime.class));
+        verify(realtimeNotificationService).notifyPatientAppointmentCompleted(3L, 101L, 88L);
     }
 
     @Test

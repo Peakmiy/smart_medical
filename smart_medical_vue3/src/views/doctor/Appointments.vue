@@ -5,7 +5,7 @@
         <h1>预约管理</h1>
         <p>查看患者挂号记录，及时确认接诊或进入在线问诊</p>
       </div>
-      <el-button plain :icon="Refresh" @click="load">刷新列表</el-button>
+      <el-button plain :icon="Refresh" @click="load()">刷新列表</el-button>
     </div>
 
     <div class="table-card sm-surface-card">
@@ -66,12 +66,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { doctorApi } from '@/api/doctor'
+import { subscribeNotifications } from '@/utils/notificationSocket'
 
 const router = useRouter()
 const tab = ref('')
@@ -104,8 +105,8 @@ function statusClass(status: string) {
   return 'sm-badge-muted'
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     const status = tab.value || undefined
     const r = await doctorApi.getAppointments({ status, page: 1, size: 100 })
@@ -113,7 +114,7 @@ async function load() {
   } catch (e) {
     console.error('[DoctorAppointments] load failed:', e)
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -127,8 +128,32 @@ async function confirm(id: number) {
   }
 }
 
-onMounted(load)
-watch(tab, load)
+let unsubscribe: (() => void) | null = null
+const handleVisibilityChange = () => {
+  if (!document.hidden) load(true)
+}
+
+onMounted(() => {
+  load()
+  unsubscribe = subscribeNotifications('DOCTOR', evt => {
+    if (
+      evt.event === 'APPOINTMENT_CREATED' ||
+      evt.event === 'APPOINTMENT_PAID' ||
+      evt.event === 'APPOINTMENT_CANCELLED'
+    ) {
+      load(true)
+    }
+  })
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  unsubscribe?.()
+  unsubscribe = null
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+
+watch(tab, () => load())
 </script>
 
 <style scoped>

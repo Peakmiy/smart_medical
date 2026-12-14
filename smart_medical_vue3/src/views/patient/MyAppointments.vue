@@ -128,8 +128,8 @@
         :total="total"
         background
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="load"
-        @current-change="load"
+        @size-change="load()"
+        @current-change="load()"
       />
     </div>
   </div>
@@ -142,6 +142,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Calendar, ChatDotRound, Document, Clock } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
+import { subscribeNotifications } from '@/utils/notificationSocket'
 
 const router = useRouter()
 const activeTab = ref('all')
@@ -255,8 +256,8 @@ function syncCountdownTimer() {
   }
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     let s = ''
     if (activeTab.value === 'unpaid') s = 'UNPAID'
@@ -271,9 +272,9 @@ async function load() {
     nowMs.value = Date.now()
     syncCountdownTimer()
   } catch (e: any) {
-    showApiError(e, '预约列表加载失败')
+    if (!silent) showApiError(e, '预约列表加载失败')
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -312,9 +313,29 @@ async function doCancel(id: number) {
   }
 }
 
-onMounted(load)
+let unsubscribe: (() => void) | null = null
+const handleVisibilityChange = () => {
+  if (!document.hidden) load(true)
+}
+
+onMounted(() => {
+  load()
+  unsubscribe = subscribeNotifications('PATIENT', evt => {
+    if (
+      evt.event === 'APPOINTMENT_CONFIRMED' ||
+      evt.event === 'APPOINTMENT_COMPLETED' ||
+      evt.event === 'APPOINTMENT_CANCELLED'
+    ) {
+      load(true)
+    }
+  })
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
 
 onBeforeUnmount(() => {
+  unsubscribe?.()
+  unsubscribe = null
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   stopCountdownTimer()
   if (expiredRefreshTimer !== null) {
     clearTimeout(expiredRefreshTimer)

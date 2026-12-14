@@ -21,6 +21,7 @@ import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
 import com.example.smart_medical_system.service.AppointmentService;
+import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +53,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentDelayQueueService delayQueueService;
     private final AppointmentLockService appointmentLockService;
+    private final RealtimeNotificationService realtimeNotificationService;
     private final AppointmentProperties appointmentProperties;
     private final PlatformTransactionManager transactionManager;
 
@@ -120,6 +122,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         appointmentMapper.insert(appt);
         scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
         delayQueueService.enqueue(appt.getId(), now.plusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes()));
+        realtimeNotificationService.notifyDoctorAppointmentCreated(appt);
 
         return appt;
     }
@@ -147,6 +150,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可支付");
         }
         delayQueueService.remove(appointmentId);
+        realtimeNotificationService.notifyDoctorAppointmentPaid(appt);
     }
 
     @Override
@@ -171,6 +175,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
         releaseScheduleSlot(appt);
         delayQueueService.remove(appointmentId);
+        realtimeNotificationService.notifyDoctorAppointmentCancelled(appt);
     }
 
     @Override
@@ -249,6 +254,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             c.setStartTime(LocalDateTime.now());
             consultationMapper.insert(c);
         }
+        realtimeNotificationService.notifyPatientAppointmentConfirmed(appt);
     }
 
     @Override
@@ -342,6 +348,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
         releaseScheduleSlot(appt);
         delayQueueService.remove(appointmentId);
+        realtimeNotificationService.notifyDoctorAppointmentCancelled(appt);
         log.info("Auto-cancelled expired unpaid appointment | appointmentId={} | scheduleId={}",
                 appointmentId, appt.getScheduleId());
         return true;

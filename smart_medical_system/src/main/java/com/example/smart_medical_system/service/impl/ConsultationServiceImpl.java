@@ -8,6 +8,7 @@ import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.entity.*;
 import com.example.smart_medical_system.mapper.*;
 import com.example.smart_medical_system.service.ConsultationService;
+import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.websocket.ConsultationWebSocketHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,7 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final PatientMapper patientMapper;
     private final DoctorMapper doctorMapper;
     private final ConsultationWebSocketHandler wsHandler;
+    private final RealtimeNotificationService realtimeNotificationService;
     private final TransactionTemplate transactionTemplate;
 
     @Override
@@ -141,6 +143,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         } else {
             wsHandler.broadcastConsultationFinished(consultationId, now);
         }
+        realtimeNotificationService.notifyPatientAppointmentCompleted(c.getPatientId(), c.getAppointmentId(), consultationId);
     }
 
     @Override

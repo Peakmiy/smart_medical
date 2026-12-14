@@ -140,9 +140,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import {
   HomeFilled,
   OfficeBuilding,
@@ -156,15 +156,65 @@ import {
   Menu
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import {
+  connectNotifications,
+  disconnectNotifications,
+  subscribeNotifications,
+  type RealtimeNotificationEvent
+} from '@/utils/notificationSocket'
 
 const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
 const mobileMenuOpen = ref(false)
+let unsubscribe: (() => void) | null = null
+
+function handlePatientNotification(evt: RealtimeNotificationEvent) {
+  if (evt.event === 'APPOINTMENT_CONFIRMED') {
+    ElNotification({
+      title: evt.title || '医生已确认接诊',
+      message: evt.message || '医生已确认接诊，点击立即进入在线问诊',
+      type: 'success',
+      duration: 6000,
+      onClick: () => {
+        if (evt.appointmentId) {
+          router.push(`/patient/consultation/${evt.appointmentId}`)
+        } else {
+          router.push('/patient/appointments')
+        }
+      }
+    })
+  } else if (evt.event === 'APPOINTMENT_COMPLETED') {
+    const inSameConsultation =
+      route.name === 'Consultation' && String(route.params.id) === String(evt.appointmentId)
+    if (inSameConsultation) return
+    ElNotification({
+      title: evt.title || '本次问诊已完成',
+      message: evt.message || '医生已结束问诊，点击查看电子病历与处方',
+      type: 'info',
+      duration: 5000,
+      onClick: () => {
+        if (evt.appointmentId) {
+          router.push(`/patient/record/${evt.appointmentId}`)
+        } else {
+          router.push('/patient/records')
+        }
+      }
+    })
+  }
+}
 
 onMounted(() => {
   store.refresh()
   store.syncProfile('PATIENT')
+  connectNotifications('PATIENT')
+  unsubscribe = subscribeNotifications('PATIENT', handlePatientNotification)
+})
+
+onBeforeUnmount(() => {
+  unsubscribe?.()
+  unsubscribe = null
+  disconnectNotifications('PATIENT')
 })
 
 const navItems = [
@@ -255,6 +305,7 @@ async function handleLogout() {
       type: 'warning'
     })
     mobileMenuOpen.value = false
+    disconnectNotifications('PATIENT')
     store.logoutCurrent()
     ElMessage.success('已退出登录')
     router.push('/patient/login')

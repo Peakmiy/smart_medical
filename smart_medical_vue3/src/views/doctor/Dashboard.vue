@@ -83,6 +83,7 @@
 <script setup lang="ts">
 import {ref,onMounted,onBeforeUnmount,computed} from 'vue'
 import {doctorApi} from '@/api/doctor'
+import { subscribeNotifications } from '@/utils/notificationSocket'
 import * as echarts from 'echarts'
 import { Calendar, CircleCheck, Timer, List, ChatDotRound, User, ArrowRight } from '@element-plus/icons-vue'
 
@@ -135,7 +136,7 @@ function initChart(data: number[]) {
   window.addEventListener('resize', handleResize)
 }
 
-onMounted(async()=>{
+async function loadDashboard() {
   try{
     const r=await doctorApi.getAppointments({page:1,size:1000})
     const records=r.data.records || []
@@ -150,9 +151,31 @@ onMounted(async()=>{
     console.error('[DoctorDashboard] load failed:', e)
     initChart([0,0,0,0,0,0,0])
   }
+}
+
+let unsubscribe: (() => void) | null = null
+const handleVisibilityChange = () => {
+  if (!document.hidden) loadDashboard()
+}
+
+onMounted(() => {
+  loadDashboard()
+  unsubscribe = subscribeNotifications('DOCTOR', evt => {
+    if (
+      evt.event === 'APPOINTMENT_CREATED' ||
+      evt.event === 'APPOINTMENT_PAID' ||
+      evt.event === 'APPOINTMENT_CANCELLED'
+    ) {
+      loadDashboard()
+    }
+  })
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onBeforeUnmount(() => {
+  unsubscribe?.()
+  unsubscribe = null
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('resize', handleResize)
   chartInstance?.dispose()
   chartInstance = null

@@ -17,6 +17,7 @@ import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
+import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
@@ -61,6 +62,8 @@ class AppointmentServiceImplTest {
     @Mock
     private AppointmentLockService appointmentLockService;
     @Mock
+    private RealtimeNotificationService realtimeNotificationService;
+    @Mock
     private PlatformTransactionManager transactionManager;
 
     private AppointmentProperties appointmentProperties;
@@ -88,6 +91,7 @@ class AppointmentServiceImplTest {
                 scheduleCacheService,
                 delayQueueService,
                 appointmentLockService,
+                realtimeNotificationService,
                 appointmentProperties,
                 transactionManager
         );
@@ -225,6 +229,7 @@ class AppointmentServiceImplTest {
 
         assertDoesNotThrow(() -> appointmentService.pay(101L, 9L));
         verify(delayQueueService).remove(101L);
+        verify(realtimeNotificationService).notifyDoctorAppointmentPaid(active);
         verify(scheduleMapper, never()).update(any(), any());
     }
 

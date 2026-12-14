@@ -67,17 +67,74 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElNotification } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import {
+  connectNotifications,
+  disconnectNotifications,
+  subscribeNotifications,
+  type RealtimeNotificationEvent
+} from '@/utils/notificationSocket'
 import { Monitor, Calendar, List, ChatDotRound, User, SwitchButton } from '@element-plus/icons-vue'
 
 const route = useRoute(), router = useRouter(), store = useUserStore()
+let unsubscribe: (() => void) | null = null
+
+function handleDoctorNotification(evt: RealtimeNotificationEvent) {
+  if (evt.event === 'APPOINTMENT_PAID') {
+    ElNotification({
+      title: evt.title || '患者已完成挂号支付',
+      message: evt.message || '有新的已支付预约，点击前往预约管理确认接诊',
+      type: 'success',
+      duration: 5000,
+      onClick: () => {
+        if (route.path !== '/doctor/appointments') {
+          router.push('/doctor/appointments')
+        }
+      }
+    })
+  } else if (evt.event === 'APPOINTMENT_CREATED') {
+    ElNotification({
+      title: evt.title || '收到新的挂号预约',
+      message: evt.message || '患者已提交预约，请留意待支付状态更新',
+      type: 'info',
+      duration: 4000,
+      onClick: () => {
+        if (route.path !== '/doctor/appointments') {
+          router.push('/doctor/appointments')
+        }
+      }
+    })
+  } else if (evt.event === 'APPOINTMENT_CANCELLED') {
+    ElNotification({
+      title: evt.title || '预约已取消',
+      message: evt.message || '有预约已取消并释放号源',
+      type: 'warning',
+      duration: 4000
+    })
+  }
+}
+
 onMounted(() => {
   store.refresh()
   store.syncProfile('DOCTOR')
+  connectNotifications('DOCTOR')
+  unsubscribe = subscribeNotifications('DOCTOR', handleDoctorNotification)
 })
-function logout() { store.logoutCurrent(); router.push('/doctor/login') }
+
+onBeforeUnmount(() => {
+  unsubscribe?.()
+  unsubscribe = null
+  disconnectNotifications('DOCTOR')
+})
+
+function logout() {
+  disconnectNotifications('DOCTOR')
+  store.logoutCurrent()
+  router.push('/doctor/login')
+}
 </script>
 
 <style scoped>
