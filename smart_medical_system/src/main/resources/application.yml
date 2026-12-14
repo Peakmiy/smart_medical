@@ -72,6 +72,7 @@ appointment:
   unpaid-timeout-minutes: 15
   delay-poll-interval-ms: 5000
   db-fallback-interval-ms: 60000
+  create-lock-ttl-seconds: 10
 
 # 日志
 logging:

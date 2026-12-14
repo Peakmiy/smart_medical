@@ -29,7 +29,16 @@ public class AppointmentProperties {
      */
     private String delayQueueKey = "appointment:unpaid:delay";
 
+    /**
+     * 同一患者挂号防并发重复提交短锁过期时间（秒），默认 10 秒。
+     */
+    private long createLockTtlSeconds = 10;
+
     public long getEffectiveUnpaidTimeoutMinutes() {
         return Math.max(1L, unpaidTimeoutMinutes);
+    }
+
+    public long getEffectiveCreateLockTtlSeconds() {
+        return Math.max(3L, createLockTtlSeconds);
     }
 }

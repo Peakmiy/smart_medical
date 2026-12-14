@@ -88,9 +88,11 @@ CREATE TABLE appointment (
     create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
     pay_time DATETIME COMMENT '支付时间',
     update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',
+    active_flag TINYINT GENERATED ALWAYS AS (IF(status = 'CANCELLED', NULL, 1)) VIRTUAL COMMENT '有效预约标记（仅非CANCELLED为1，用于唯一索引防并发重复挂号）',
     FOREIGN KEY (patient_id) REFERENCES patient(id),
     FOREIGN KEY (doctor_id) REFERENCES doctor(id),
     FOREIGN KEY (schedule_id) REFERENCES schedule(id),
+    UNIQUE KEY uk_patient_schedule_active (patient_id, schedule_id, active_flag),
     KEY idx_appointment_status_create_time (status, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预约表';
 

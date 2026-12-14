@@ -19,10 +19,12 @@ import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
+import com.example.smart_medical_system.service.AppointmentLockService;
 import com.example.smart_medical_system.service.AppointmentService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -49,12 +51,31 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final ConsultationMapper consultationMapper;
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentDelayQueueService delayQueueService;
+    private final AppointmentLockService appointmentLockService;
     private final AppointmentProperties appointmentProperties;
     private final PlatformTransactionManager transactionManager;
 
     @Override
-    @Transactional
     public Appointment create(Long patientId, AppointmentCreateRequest req) {
+        // 锁包裹在数据库事务外层：保证前一个请求事务完全 commit 后才释放锁，避免读到未提交状态导致重复挂号
+        AppointmentLockService.LockHandle lock = appointmentLockService.tryLockCreate(patientId, req.getScheduleId());
+        if (!lock.acquired()) {
+            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您的挂号请求正在处理中，请勿重复提交");
+        }
+        try {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            return tx.execute(status -> doCreateAppointment(patientId, req));
+        } catch (DuplicateKeyException e) {
+            // 数据库唯一索引 uk_patient_schedule_active 终极兜底（例如 Redis 锁降级场景下的并发穿透）
+            log.warn("Duplicate active appointment blocked by DB unique index | patientId={} | scheduleId={}",
+                    patientId, req.getScheduleId());
+            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您已预约该时段，请勿重复挂号");
+        } finally {
+            appointmentLockService.unlock(lock);
+        }
+    }
+
+    private Appointment doCreateAppointment(Long patientId, AppointmentCreateRequest req) {
         Schedule schedule = scheduleMapper.selectById(req.getScheduleId());
         if (schedule == null || !Integer.valueOf(1).equals(schedule.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "号源不可用或已停诊");

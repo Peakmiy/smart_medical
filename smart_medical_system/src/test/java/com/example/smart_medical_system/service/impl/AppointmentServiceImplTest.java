@@ -16,6 +16,7 @@ import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
+import com.example.smart_medical_system.service.AppointmentLockService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
@@ -23,8 +24,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
@@ -56,6 +59,8 @@ class AppointmentServiceImplTest {
     @Mock
     private AppointmentDelayQueueService delayQueueService;
     @Mock
+    private AppointmentLockService appointmentLockService;
+    @Mock
     private PlatformTransactionManager transactionManager;
 
     private AppointmentProperties appointmentProperties;
@@ -82,13 +87,16 @@ class AppointmentServiceImplTest {
                 consultationMapper,
                 scheduleCacheService,
                 delayQueueService,
+                appointmentLockService,
                 appointmentProperties,
                 transactionManager
         );
     }
 
     @Test
-    void create_enqueuesAppointmentIntoDelayQueue() {
+    void create_enqueuesAppointmentIntoDelayQueueAndUnlocksAfterCommit() {
+        AppointmentLockService.LockHandle handle = AppointmentLockService.LockHandle.acquired("lock:appt:create:9:50", "tok-1");
+        TransactionStatus txStatus = mock(TransactionStatus.class);
         Schedule schedule = new Schedule();
         schedule.setId(50L);
         schedule.setDoctorId(7L);
@@ -100,6 +108,8 @@ class AppointmentServiceImplTest {
         doctor.setId(7L);
         doctor.setStatus(1);
 
+        when(appointmentLockService.tryLockCreate(9L, 50L)).thenReturn(handle);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
         when(scheduleMapper.selectById(50L)).thenReturn(schedule);
         when(doctorMapper.selectById(7L)).thenReturn(doctor);
         when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
@@ -119,6 +129,61 @@ class AppointmentServiceImplTest {
         assertEquals("UNPAID", created.getStatus());
         verify(scheduleCacheService).evict(7L, schedule.getScheduleDate());
         verify(delayQueueService).enqueue(eq(301L), any(LocalDateTime.class));
+
+        // 验证锁在事务提交之后才释放
+        InOrder order = inOrder(appointmentLockService, transactionManager);
+        order.verify(appointmentLockService).tryLockCreate(9L, 50L);
+        order.verify(transactionManager).commit(txStatus);
+        order.verify(appointmentLockService).unlock(handle);
+    }
+
+    @Test
+    void create_rejectsConcurrentRequestWhenLockBusy() {
+        when(appointmentLockService.tryLockCreate(9L, 50L))
+                .thenReturn(AppointmentLockService.LockHandle.busy());
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> appointmentService.create(9L, req));
+        assertEquals(ErrorCode.APPOINTMENT_CONFLICT.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("请勿重复提交"));
+        verify(scheduleMapper, never()).selectById(any());
+        verify(appointmentLockService, never()).unlock(any());
+    }
+
+    @Test
+    void create_translatesDbUniqueConstraintViolationToConflictAndUnlocks() {
+        AppointmentLockService.LockHandle handle = AppointmentLockService.LockHandle.acquired("lock:appt:create:9:50", "tok-2");
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        Schedule schedule = new Schedule();
+        schedule.setId(50L);
+        schedule.setDoctorId(7L);
+        schedule.setScheduleDate(LocalDate.now().plusDays(1));
+        schedule.setPeriod("AM");
+        schedule.setStatus(1);
+
+        Doctor doctor = new Doctor();
+        doctor.setId(7L);
+        doctor.setStatus(1);
+
+        when(appointmentLockService.tryLockCreate(9L, 50L)).thenReturn(handle);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
+        when(scheduleMapper.selectById(50L)).thenReturn(schedule);
+        when(doctorMapper.selectById(7L)).thenReturn(doctor);
+        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(appointmentMapper.insert(any(Appointment.class)))
+                .thenThrow(new DuplicateKeyException("Duplicate entry for key uk_patient_schedule_active"));
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> appointmentService.create(9L, req));
+        assertEquals(ErrorCode.APPOINTMENT_CONFLICT.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("请勿重复挂号"));
+        verify(transactionManager).rollback(txStatus);
+        verify(appointmentLockService).unlock(handle);
     }
 
     @Test
