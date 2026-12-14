@@ -6,9 +6,11 @@ import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
+import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.AiToolQueryService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
@@ -52,6 +54,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
     private final ScheduleCacheService scheduleCacheService;
     private final DoctorMapper doctorMapper;
     private final AppointmentMapper appointmentMapper;
+    private final PatientMapper patientMapper;
 
     @Override
     public Map<String, Object> queryScheduleAvailability(String dateStr,
@@ -434,7 +437,13 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
             items.add(row);
         }
 
+        Patient patient = patientMapper.selectById(patientId);
+        String patientName = (patient != null && patient.getName() != null && !patient.getName().isBlank())
+                ? patient.getName().trim()
+                : null;
+
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("patientName", patientName);
         result.put("totalMatched", totalMatched);
         result.put("truncated", truncated);
         result.put("appointments", items);

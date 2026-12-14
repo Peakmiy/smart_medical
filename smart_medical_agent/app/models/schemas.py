@@ -11,4 +11,5 @@ class ChatRequest(BaseModel):
     message: str
     thread_id: str
     patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
     departments: list[DepartmentInfo] = Field(default_factory=list)

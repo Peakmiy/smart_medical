@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from typing import Any, TypedDict
 
 import httpx
@@ -19,6 +20,23 @@ _http_client: httpx.AsyncClient | None = None
 class TriageContext(TypedDict, total=False):
     departments: list[dict[str, Any]]
     patient_id: int | None
+    patient_name: str | None
+
+
+_HONORIFIC_SUFFIX_RE = re.compile(r"(先生|女士|小姐|同志|本人)$")
+
+
+def _normalize_person_name(name: str | None) -> str:
+    """归一化患者姓名，去除空白、引号与常见后缀称谓，用于身份一致性比对。"""
+    if not name or not isinstance(name, str):
+        return ""
+    cleaned = re.sub(r"[\s\"'「」『』【】（）()《》]+", "", name)
+    if not cleaned:
+        return ""
+    stripped = _HONORIFIC_SUFFIX_RE.sub("", cleaned)
+    if stripped:
+        cleaned = stripped
+    return cleaned.casefold()
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -165,6 +183,7 @@ async def get_my_appointments(
     date: str | None = None,
     upcoming_only: bool = False,
     limit: int = 10,
+    target_patient_name: str | None = None,
 ) -> str:
     """查询当前登录患者本人的预约挂号记录（系统已自动绑定当前登录患者身份，无需询问患者 ID 或手机号）。
 
@@ -173,14 +192,59 @@ async def get_my_appointments(
     - date: 可选指定就诊日期，格式 YYYY-MM-DD。
     - upcoming_only: 是否只看今天及以后的有效预约（自动排除已取消），默认 False。
     - limit: 返回条数上限，默认 10，最大 15。
+    - target_patient_name: 可选待查患者姓名。仅当用户在提问中明确自称某姓名或指定要查询某位患者的预约（如「我是李小红，帮我查预约」「查李小红的预约」）时填入该患者姓名用于身份核验；若用户未指定患者姓名（如「查我的预约」「看看我挂的黄梅医生的号」）请留空，切勿把医生姓名填入此参数。
     """
     ctx = runtime.context if runtime and isinstance(runtime.context, dict) else {}
     patient_id = ctx.get("patient_id")
+    logged_in_name_raw = ctx.get("patient_name")
+    logged_in_name = logged_in_name_raw.strip() if isinstance(logged_in_name_raw, str) and logged_in_name_raw.strip() else None
+
     if patient_id is None:
         return json.dumps(
             {"error": "未能识别当前登录患者身份，请重新登录后再查询个人预约记录。"},
             ensure_ascii=False,
         )
+
+    requested_name = target_patient_name.strip() if isinstance(target_patient_name, str) and target_patient_name.strip() else None
+    norm_requested = _normalize_person_name(requested_name)
+    if norm_requested:
+        norm_current = _normalize_person_name(logged_in_name)
+        if not norm_current:
+            logger.warning(
+                f"[Tool:get_my_appointments] 身份未实名，拒绝按姓名查询: "
+                f"patient_id={patient_id}, requested_name={requested_name}"
+            )
+            return json.dumps(
+                {
+                    "code": "IDENTITY_UNVERIFIED",
+                    "error": (
+                        f"当前登录账号尚未完善真实姓名，无法核验与「{requested_name}」是否为同一人。"
+                        "出于患者隐私保护，暂不支持按姓名查询预约记录。"
+                        "如需查询当前登录账号名下的预约，请直接说「帮我查我的预约」；或先在个人资料中完善真实姓名。"
+                    ),
+                    "requestedPatientName": requested_name,
+                    "loggedInPatientName": None,
+                },
+                ensure_ascii=False,
+            )
+        if norm_requested != norm_current:
+            logger.warning(
+                f"[Tool:get_my_appointments] 患者身份不匹配，已拦截查询: "
+                f"patient_id={patient_id}, logged_in={logged_in_name}, requested={requested_name}"
+            )
+            return json.dumps(
+                {
+                    "code": "IDENTITY_MISMATCH",
+                    "error": (
+                        f"身份核验未通过：当前登录账号为「{logged_in_name}」，与请求的「{requested_name}」不一致。"
+                        "出于患者隐私与数据安全保护，AI 导诊仅支持查询当前登录账号本人的预约记录，无法查询他人预约。"
+                        f"如需查看「{logged_in_name}」本人的预约可直接告诉我；如需查看「{requested_name}」的预约，请切换至对应账号登录。"
+                    ),
+                    "requestedPatientName": requested_name,
+                    "loggedInPatientName": logged_in_name,
+                },
+                ensure_ascii=False,
+            )
 
     _emit_status(runtime, "正在查询您的个人预约记录...")
     logger.info(

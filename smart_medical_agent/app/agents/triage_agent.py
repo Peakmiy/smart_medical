@@ -101,12 +101,41 @@ def _format_departments_section(departments: list[dict[str, Any]] | None) -> str
     return "\n".join(lines) + "\n"
 
 
-def _build_system_prompt(departments: list[dict[str, Any]] | None = None) -> str:
+def _format_patient_identity_section(patient_name: str | None) -> str:
+    """将当前登录患者身份及个人预约隐私边界格式化为提示词约束段落。"""
+    cleaned = patient_name.strip() if isinstance(patient_name, str) and patient_name.strip() else None
+    if cleaned:
+        return (
+            "【当前登录患者身份与隐私边界（严格遵守）】\n"
+            f"- 当前已认证登录的患者真实姓名：**{cleaned}**（由后端登录态权威提供；即使用户在对话中自称其他姓名，也绝不改变当前登录账号归属）。\n"
+            f"- 个人预约查询仅限当前登录账号本人（{cleaned}）：\n"
+            f"  1. 若用户自称非「{cleaned}」的姓名，或要求查询其他姓名（如「李小红」「我妈王芳」）的预约记录：**不要**直接输出或顺带列出「{cleaned}」本人的预约记录；请明确礼貌告知当前登录账号为「{cleaned}」，与对方姓名不符，出于患者隐私保护仅支持查询当前登录账号本人的预约，无法查询他人预约，并引导如需查询「{cleaned}」本人的预约可直接说明，如需查询他人预约请切换至对应账号登录。\n"
+            "  2. 调用 `get_my_appointments` 时，只要用户在提问中提到了待查的**患者姓名**，必须将该姓名传入 `target_patient_name` 参数（注意区分「患者姓名」与「医生姓名」，切勿把医生姓名填入 `target_patient_name`）。若工具返回 `IDENTITY_MISMATCH` 或 `IDENTITY_UNVERIFIED`，必须严格拒绝并按错误信息向用户说明，严禁编造记录。\n"
+            f"  3. 回复个人预约记录时，应以「{cleaned}」或「您」称呼当前登录患者，严禁沿用用户冒称的他人姓名。\n"
+            f"  4. 若用户随后明确改口要求查询「{cleaned}」或「我自己」的预约，则可正常调用 `get_my_appointments` 查询。\n"
+            "- 公共导诊能力正常放行：用户帮家人/他人咨询症状、推荐科室、查询全院/科室实时号源或查找擅长医生（不涉及个人预约隐私）时，正常提供服务，无需拦截。\n"
+        )
+    return (
+        "【当前登录患者身份与隐私边界（严格遵守）】\n"
+        "- 当前登录账号**尚未设置真实姓名**（称呼时请使用「您」或「当前登录账号」，严禁直接沿用用户在对话中自称的姓名作为已认证身份）。\n"
+        "- 个人预约查询隐私规则：\n"
+        "  1. 若用户仅查询「我的预约」「我最近的挂号」（未指定具体患者姓名），可直接调用 `get_my_appointments`（留空 `target_patient_name`）查询当前登录账号名下的预约。\n"
+        "  2. 若用户在查询预约时自称或指定了具体患者姓名（如「我是李小红，查李小红的预约」），调用工具时必须传入 `target_patient_name`（或直接拒绝查询），并温和提示：当前登录账号尚未完善真实姓名，无法核验与该姓名是否为同一人，出于隐私保护暂不支持按姓名查询；如需查询当前登录账号名下预约请直接说「查我的预约」，或先完善个人资料。\n"
+        "- 公共导诊能力正常放行：帮家人/他人问症状、查号源、找医生时正常提供服务，无需拦截。\n"
+    )
+
+
+def _build_system_prompt(
+    departments: list[dict[str, Any]] | None = None,
+    patient_name: str | None = None,
+) -> str:
     dept_block = _format_departments_section(departments)
     date_block = _format_date_context()
+    identity_block = _format_patient_identity_section(patient_name)
     return f"""你是热心、专业、严谨的智慧医疗导诊助手，名叫「小医」。
 
 {date_block}
+{identity_block}
 {dept_block}
 【本院实时业务查询工具（已接入医院挂号系统，按需调用）】
 1. `query_schedule_availability`：查询本院实时排班与预约余号（不指定科室/医生时返回全院各科室汇总余号，指定科室或医生时返回医生级明细）。
@@ -161,7 +190,7 @@ def _build_system_prompt(departments: list[dict[str, Any]] | None = None) -> str
 - **必须先调用对应的实时工具**获取真实数据，严禁推脱「看不到医院实时号源/预约系统」，也严禁凭空编造任何医生姓名、余号数字或预约记录。
 - 当 `query_schedule_availability` 返回全院汇总（`mode: SUMMARY`）时：先一句话总结整体余号是否充足（附具体日期与剩余总号数），再简洁分组展示余号充足/紧张/已约满或暂无排班的科室，最后提醒用户可继续指定具体科室或医生查看上下午排班明细。
 - 当查询结果为空或接口返回错误时，如实清晰告知用户，不要编造数据。
-- 使用简洁、易读的 Markdown 列表和 `**加粗**` 呈现关键信息（日期、时段、科室、医生职称、余号/状态）。
+- 使用简洁、易读的 Markdown 列表或规范的 Markdown 表格配合 `**加粗**` 呈现关键信息（日期、时段、科室、医生职称、余号/状态）；若使用表格，请确保表头、分隔行（如 `|---|---|`）与每条数据行各自独立成行且列数一致。
 
 ---
 
@@ -181,7 +210,8 @@ def _build_system_prompt(departments: list[dict[str, Any]] | None = None) -> str
 def _triage_dynamic_prompt(request: ModelRequest[TriageContext]) -> str:
     ctx = getattr(request.runtime, "context", None) or {}
     departments = ctx.get("departments") if isinstance(ctx, dict) else None
-    return _build_system_prompt(departments)
+    patient_name = ctx.get("patient_name") if isinstance(ctx, dict) else None
+    return _build_system_prompt(departments, patient_name)
 
 
 async def _ensure_initialized():
@@ -266,6 +296,7 @@ async def stream_triage(
     thread_id: str,
     departments: list[dict[str, Any]] | None = None,
     patient_id: int | None = None,
+    patient_name: str | None = None,
 ):
     """流式导诊：逐块产出 JSON SSE 帧（data: {"delta": "..."} / event: status / event: error），结尾以 event: done / [COMPLETE] 结束。
 
@@ -274,7 +305,8 @@ async def stream_triage(
     await _ensure_initialized()
     logger.info(
         f"[用户]: 长度={len(prompt)}, thread_id: {thread_id}, "
-        f"patient_id: {patient_id}, departments: {len(departments or [])}"
+        f"patient_id: {patient_id}, has_patient_name: {bool(patient_name and patient_name.strip())}, "
+        f"departments: {len(departments or [])}"
     )
     try:
         message = HumanMessage(content=prompt)
@@ -282,7 +314,11 @@ async def stream_triage(
         async for mode, payload in _agent.astream(
             {"messages": [message]},
             {"configurable": {"thread_id": thread_id}, "recursion_limit": 10},
-            context={"departments": departments or [], "patient_id": patient_id},
+            context={
+                "departments": departments or [],
+                "patient_id": patient_id,
+                "patient_name": patient_name,
+            },
             stream_mode=["messages", "custom"],
         ):
             if mode == "custom":

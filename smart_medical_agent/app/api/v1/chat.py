@@ -18,6 +18,7 @@ async def chat_endpoint(request: ChatRequest):
             request.thread_id,
             departments=departments,
             patient_id=request.patient_id,
+            patient_name=request.patient_name,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

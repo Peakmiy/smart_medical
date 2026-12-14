@@ -9,9 +9,11 @@ import com.example.smart_medical_system.config.LlmConfig;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
+import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -46,6 +48,8 @@ class AiToolQueryServiceImplTest {
     private DoctorMapper doctorMapper;
     @Mock
     private AppointmentMapper appointmentMapper;
+    @Mock
+    private PatientMapper patientMapper;
 
     @InjectMocks
     private AiToolQueryServiceImpl service;
@@ -162,12 +166,21 @@ class AiToolQueryServiceImplTest {
             appts.add(a);
         }
 
+        Patient patient = new Patient();
+        patient.setId(42L);
+        patient.setName("张小明");
+        patient.setPhone("13800138000");
+        patient.setIdCard("110101199001011234");
+        patient.setPassword("secret");
+
         when(appointmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(appts);
         when(doctorMapper.selectBatchIds(List.of(10L))).thenReturn(List.of(doc1));
         when(departmentCacheService.getAllDepartments()).thenReturn(List.of(d1));
+        when(patientMapper.selectById(42L)).thenReturn(patient);
 
         Map<String, Object> res = service.listPatientAppointments(42L, "已支付", null, false, 99);
 
+        assertEquals("张小明", res.get("patientName"));
         assertEquals(20, res.get("totalMatched"));
         assertEquals(true, res.get("truncated"));
         List<Map<String, Object>> rows = (List<Map<String, Object>>) res.get("appointments");
@@ -176,6 +189,9 @@ class AiToolQueryServiceImplTest {
         assertFalse(rows.get(0).containsKey("password"));
         assertFalse(rows.get(0).containsKey("idCard"));
         assertFalse(rows.get(0).containsKey("phone"));
+        assertFalse(res.containsKey("password"));
+        assertFalse(res.containsKey("idCard"));
+        assertFalse(res.containsKey("phone"));
     }
 
     @Test

@@ -10,8 +10,10 @@ import com.example.smart_medical_system.dto.AiTriageRequest;
 import com.example.smart_medical_system.entity.AiDiagnosis;
 import com.example.smart_medical_system.entity.AiDiagnosisSession;
 import com.example.smart_medical_system.entity.Department;
+import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.AiDiagnosisMapper;
 import com.example.smart_medical_system.mapper.AiDiagnosisSessionMapper;
+import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.AiService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -45,6 +47,7 @@ public class AiServiceImpl implements AiService {
 
     private final AiDiagnosisMapper aiDiagnosisMapper;
     private final AiDiagnosisSessionMapper aiDiagnosisSessionMapper;
+    private final PatientMapper patientMapper;
     private final DepartmentCacheService departmentCacheService;
     private final StringRedisTemplate stringRedisTemplate;
     private final LlmClient llmClient;
@@ -161,7 +164,9 @@ public class AiServiceImpl implements AiService {
         checkTriageRateLimit(patientId);
         SessionRef ref = resolveSession(patientId, req.getSessionId());
         List<Department> departments = departmentCacheService.getAllDepartments();
-        String aiContent = llmClient.chat(req.getSymptoms(), ref.session().getThreadId(), departments, patientId);
+        String patientName = resolvePatientName(patientId);
+        String aiContent = llmClient.chat(
+                req.getSymptoms(), ref.session().getThreadId(), departments, patientId, patientName);
         saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -177,11 +182,25 @@ public class AiServiceImpl implements AiService {
         checkTriageRateLimit(patientId);
         SessionRef ref = resolveSession(patientId, req.getSessionId());
         List<Department> departments = departmentCacheService.getAllDepartments();
-        String aiContent = llmClient.chatStream(req.getSymptoms(), ref.session().getThreadId(), departments, patientId, response);
+        String patientName = resolvePatientName(patientId);
+        String aiContent = llmClient.chatStream(
+                req.getSymptoms(), ref.session().getThreadId(), departments, patientId, patientName, response);
         saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent);
     }
 
     // ---------- 内部 ----------
+
+    /** 查询当前登录患者真实姓名（未设置实名时返回 null，由 Agent 兜底为“当前登录账号”） */
+    private String resolvePatientName(Long patientId) {
+        if (patientId == null) {
+            return null;
+        }
+        Patient patient = patientMapper.selectById(patientId);
+        if (patient == null || patient.getName() == null || patient.getName().isBlank()) {
+            return null;
+        }
+        return patient.getName().trim();
+    }
 
     /** 基于 Redis 原子计数对单个患者的 AI 导诊请求限流（Redis 异常时降级放行） */
     private void checkTriageRateLimit(Long patientId) {

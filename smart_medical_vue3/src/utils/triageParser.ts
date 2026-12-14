@@ -472,8 +472,49 @@ function formatInlineMarkdown(escapedLine: string): string {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
 }
 
+function splitTableCells(line: string): string[] {
+  let trimmed = line.trim()
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1)
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1)
+  const cells: string[] = []
+  let current = ''
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      current += '|'
+      i++
+    } else if (trimmed[i] === '|') {
+      cells.push(current.trim())
+      current = ''
+    } else {
+      current += trimmed[i]
+    }
+  }
+  cells.push(current.trim())
+  return cells
+}
+
+function parseTableAlignments(line: string): Array<'left' | 'center' | 'right'> | null {
+  if (!line.includes('|')) return null
+  const cells = splitTableCells(line)
+  if (cells.length < 2) return null
+  const aligns: Array<'left' | 'center' | 'right'> = []
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null
+    const left = cell.startsWith(':')
+    const right = cell.endsWith(':')
+    if (left && right) aligns.push('center')
+    else if (right) aligns.push('right')
+    else aligns.push('left')
+  }
+  return aligns
+}
+
+function isTableRowCandidate(line: string): boolean {
+  return line.includes('|') && splitTableCells(line).length >= 2
+}
+
 /**
- * 安全 Markdown 渲染：支持加粗、行内代码、无序/有序列表、子标题与段落。
+ * 安全 Markdown 渲染：支持加粗、行内代码、无序/有序列表、子标题、表格与段落。
  */
 export function renderMarkdown(text: string): string {
   if (!text || !text.trim()) return ''
@@ -503,11 +544,52 @@ export function renderMarkdown(text: string): string {
     listItems = []
   }
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
     if (!line) {
       flushParagraph()
       flushList()
+      continue
+    }
+
+    const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : ''
+    const alignments = isTableRowCandidate(line) ? parseTableAlignments(nextLine) : null
+    if (alignments) {
+      flushParagraph()
+      flushList()
+      const headerCells = splitTableCells(line)
+      const colCount = Math.max(headerCells.length, alignments.length)
+      const alignAttr = (idx: number) => {
+        const align = alignments[idx] || 'left'
+        return align === 'left' ? '' : ` style="text-align:${align}"`
+      }
+
+      const theadCells = Array.from({ length: colCount }, (_, idx) => {
+        const content = formatInlineMarkdown(headerCells[idx] ?? '')
+        return `<th${alignAttr(idx)}>${content}</th>`
+      }).join('')
+
+      const bodyRows: string[] = []
+      i += 2
+      while (i < lines.length) {
+        const rowLine = lines[i].trim()
+        if (!rowLine || !rowLine.includes('|')) {
+          i -= 1
+          break
+        }
+        const rawCells = splitTableCells(rowLine)
+        const tds = Array.from({ length: colCount }, (_, idx) => {
+          const content = formatInlineMarkdown(rawCells[idx] ?? '')
+          return `<td${alignAttr(idx)}>${content}</td>`
+        }).join('')
+        bodyRows.push(`<tr>${tds}</tr>`)
+        i += 1
+      }
+
+      const tbody = bodyRows.length ? `<tbody>${bodyRows.join('')}</tbody>` : ''
+      blocks.push(
+        `<div class="md-table-wrap"><table><thead><tr>${theadCells}</tr></thead>${tbody}</table></div>`
+      )
       continue
     }
 

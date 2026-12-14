@@ -1168,6 +1168,44 @@ async function ask() {
   color: var(--sm-primary);
 }
 
+.tc-text :deep(.md-table-wrap) {
+  margin: 8px 0;
+  overflow-x: auto;
+  border: 1px solid var(--sm-border);
+  border-radius: 10px;
+}
+
+.tc-text :deep(.md-table-wrap table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.55;
+  background: #fff;
+}
+
+.tc-text :deep(.md-table-wrap th),
+.tc-text :deep(.md-table-wrap td) {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--sm-border-light);
+  vertical-align: top;
+}
+
+.tc-text :deep(.md-table-wrap th) {
+  background: var(--sm-surface-muted);
+  color: var(--sm-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tc-text :deep(.md-table-wrap tbody tr:last-child td) {
+  border-bottom: none;
+}
+
+.tc-text :deep(.md-table-wrap tbody tr:nth-child(even)) {
+  background: #FAFCFC;
+}
+
 .warning-box :deep(p) {
   margin: 0 0 6px;
 }

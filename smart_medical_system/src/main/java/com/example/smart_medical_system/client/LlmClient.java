@@ -51,7 +51,13 @@ public class LlmClient {
 
     /** 非流式（含本院科室目录与当前登录患者 ID）：调用导诊 agent，返回完整文本。 */
     public String chat(String symptoms, String threadId, List<Department> departments, Long patientId) {
-        return consumeAgent(symptoms, threadId, departments, patientId, null, null, null);
+        return chat(symptoms, threadId, departments, patientId, null);
+    }
+
+    /** 非流式（含本院科室目录、当前登录患者 ID 与姓名）：调用导诊 agent，返回完整文本。 */
+    public String chat(String symptoms, String threadId, List<Department> departments,
+                       Long patientId, String patientName) {
+        return consumeAgent(symptoms, threadId, departments, patientId, patientName, null, null, null);
     }
 
     /** 流式：调用导诊 agent，向 response 透传 JSON SSE，并返回完整文本（用于落库）。 */
@@ -99,6 +105,12 @@ public class LlmClient {
     /** 流式（含本院科室目录与当前登录患者 ID）：调用导诊 agent，向 response 透传 JSON SSE（含 status/error），并返回完整文本（用于落库）。 */
     public String chatStream(String symptoms, String threadId, List<Department> departments, Long patientId,
                              HttpServletResponse response) {
+        return chatStream(symptoms, threadId, departments, patientId, null, response);
+    }
+
+    /** 流式（含本院科室目录、当前登录患者 ID 与姓名）：调用导诊 agent，向 response 透传 JSON SSE（含 status/error），并返回完整文本（用于落库）。 */
+    public String chatStream(String symptoms, String threadId, List<Department> departments,
+                             Long patientId, String patientName, HttpServletResponse response) {
         prepareSseResponse(response);
         PrintWriter writer;
         try {
@@ -138,7 +150,7 @@ public class LlmClient {
         };
         String full;
         try {
-            full = consumeAgent(symptoms, threadId, departments, patientId, onData, onStatus, onError);
+            full = consumeAgent(symptoms, threadId, departments, patientId, patientName, onData, onStatus, onError);
         } catch (SseClientDisconnectedException dc) {
             log.info("AI 导诊 SSE 客户端已断开连接: threadId={}", threadId);
             return "";
@@ -166,7 +178,8 @@ public class LlmClient {
      * 解析其 JSON SSE 帧（data: {"delta": "..."} / event: status / event: error / [COMPLETE]），
      * 完整保留换行与空格，逐块通过 onData 回调返回，并汇总完整文本。
      */
-    private String consumeAgent(String symptoms, String threadId, List<Department> departments, Long patientId,
+    private String consumeAgent(String symptoms, String threadId, List<Department> departments,
+                                Long patientId, String patientName,
                                 Consumer<String> onData, Consumer<String> onStatus, Consumer<String> onError) {
         String endpoint = config.getAgent().getBaseUrl() + config.getAgent().getChatPath();
         StringBuilder full = new StringBuilder();
@@ -186,6 +199,9 @@ public class LlmClient {
             body.put("thread_id", threadId);
             if (patientId != null) {
                 body.put("patient_id", patientId);
+            }
+            if (patientName != null && !patientName.isBlank()) {
+                body.put("patient_name", patientName.trim());
             }
             if (departments != null && !departments.isEmpty()) {
                 List<Map<String, String>> deptPayload = new ArrayList<>(departments.size());
