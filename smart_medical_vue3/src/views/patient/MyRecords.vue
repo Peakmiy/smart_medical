@@ -74,7 +74,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { Document, Clock, ArrowRight } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'

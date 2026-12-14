@@ -23,4 +23,6 @@ export const adminApi = {
   batchDeleteSchedules: (ids: number[]) => api.post('/admin/schedules/batch-delete', { ids }),
   getAppointmentStats: () => api.get('/admin/statistics/appointments'),
   getAppointmentTrend: () => api.get('/admin/statistics/appointments/trend'),
+  getStatisticsOverview: (params?: { range?: 'recent' | 'past7' | 'week' }) =>
+    api.get('/admin/statistics/overview', { params }),
 }

@@ -349,7 +349,7 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -357,7 +357,30 @@ import { Plus, Delete, ChatLineSquare, ArrowRight, Promotion, Clock, Warning, In
 import { API_BASE_URL } from '@/api'
 import { patientApi } from '@/api/patient'
 import { getAuthByPath, clearAuthByPath } from '@/utils/auth'
-import { parseTriage, renderMarkdown, decodeSseDataLine } from '@/utils/triageParser'
+import {
+  parseTriage,
+  renderMarkdown,
+  decodeSseDataLine,
+  type HospitalDept,
+  type ParsedTriage
+} from '@/utils/triageParser'
+
+interface AiSession {
+  id: number
+  title?: string
+  messageCount?: number
+  updateTime?: string
+}
+
+interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+interface AiHistoryItem {
+  symptomsInput?: string
+  aiResponse?: string
+}
 
 const router = useRouter()
 
@@ -372,9 +395,9 @@ const quickPrompts = [
   '最近眼睛干涩发红，看电脑时间久了视物模糊'
 ]
 
-const currentSession = ref(null)
-const messages = ref([])
-let activeAbortController = null
+const currentSession = ref<AiSession | null>(null)
+const messages = ref<ChatMessage[]>([])
+let activeAbortController: AbortController | null = null
 let abortedByTimeout = false
 
 function abortActiveStream() {
@@ -391,17 +414,17 @@ onBeforeUnmount(() => {
 })
 const sessionTitle = ref('点击左侧「新会话」开始一次导诊')
 
-const sessionsList = ref([])
+const sessionsList = ref<AiSession[]>([])
 const loadingSessions = ref(false)
 const mobileHistoryVisible = ref(false)
 
-const departments = ref([])
+const departments = ref<HospitalDept[]>([])
 const input = ref('')
-const msgBox = ref(null)
+const msgBox = ref<HTMLElement | null>(null)
 const streaming = ref(false)
 const streamStatus = ref('')
 
-const EMPTY_PARSED = {
+const EMPTY_PARSED: ParsedTriage = {
   hasStructure: false,
   analysis: '',
   departmentItems: [],
@@ -439,7 +462,7 @@ function scrollBottom() {
   })
 }
 
-function goToDept(dept) {
+function goToDept(dept: HospitalDept | null) {
   if (dept && dept.id != null) {
     router.push('/patient/doctors/' + dept.id)
     return
@@ -447,21 +470,21 @@ function goToDept(dept) {
   router.push('/patient/departments')
 }
 
-function useQuickPrompt(prompt) {
+function useQuickPrompt(prompt: string) {
   input.value = prompt
   ask()
 }
 
 // ---------- 会话管理 ----------
 
-function isAuthError(e) {
+function isAuthError(e: any) {
   const status = e?.response?.status
   return Boolean(e?.isAuthError || status === 401 || status === 403)
 }
 
 onMounted(async () => {
   patientApi.getDepartments().then(res => {
-    departments.value = unwrapList(res)
+    departments.value = unwrapList<HospitalDept>(res)
   }).catch(() => {})
 
   try {
@@ -472,27 +495,27 @@ onMounted(async () => {
     } else {
       await createNewSession({ silent: true })
     }
-  } catch (e) {
+  } catch (e: any) {
     if (!isAuthError(e)) {
-      ElMessage.error(e.message || '初始化失败')
+      ElMessage.error(e?.message || '初始化失败')
     }
   }
 })
 
-async function createNewSession(opts = {}) {
+async function createNewSession(opts: { silent?: boolean } = {}) {
   abortActiveStream()
   try {
-    const res = await patientApi.createAiSession()
-    const session = res && res.id ? res : (res && res.data ? res.data : null)
+    const res: any = await patientApi.createAiSession()
+    const session: AiSession | null = res && res.id ? res : (res && res.data ? res.data : null)
     if (!session) throw new Error('创建会话失败')
     if (!opts.silent) ElMessage.success('已新建导诊会话')
     currentSession.value = session
     sessionTitle.value = session.title || '新对话'
     messages.value = [{ role: 'assistant', content: WELCOME }]
     await fetchSessions()
-  } catch (e) {
+  } catch (e: any) {
     if (!isAuthError(e)) {
-      ElMessage.error(e.message || '创建会话失败')
+      ElMessage.error(e?.message || '创建会话失败')
     }
   }
 }
@@ -501,11 +524,11 @@ async function fetchSessions() {
   loadingSessions.value = true
   try {
     const res = await patientApi.listAiSessions()
-    sessionsList.value = unwrapList(res)
+    sessionsList.value = unwrapList<AiSession>(res)
     return sessionsList.value
-  } catch (e) {
+  } catch (e: any) {
     if (!isAuthError(e)) {
-      ElMessage.error(e.message || '加载会话列表失败')
+      ElMessage.error(e?.message || '加载会话列表失败')
     }
     return null
   } finally {
@@ -513,10 +536,10 @@ async function fetchSessions() {
   }
 }
 
-async function enterSession(session) {
+async function enterSession(session: AiSession) {
   abortActiveStream()
   try {
-    const res = await patientApi.getAiSession(session.id)
+    const res: any = await patientApi.getAiSession(session.id)
     const detail = res && res.session ? res : (res && res.data ? res.data : null)
     if (!detail || !detail.session) {
       ElMessage.error('加载会话失败')
@@ -524,20 +547,22 @@ async function enterSession(session) {
     }
     currentSession.value = detail.session
     sessionTitle.value = detail.session.title || '新对话'
-    const msgs = (detail.messages || []).map(m => ([
-      { role: 'user', content: m.symptomsInput },
-      { role: 'assistant', content: m.aiResponse }
-    ])).flat().filter(x => x.content)
+    const msgs: ChatMessage[] = ((detail.messages || []) as AiHistoryItem[])
+      .flatMap((m): ChatMessage[] => [
+        { role: 'user', content: m.symptomsInput || '' },
+        { role: 'assistant', content: m.aiResponse || '' }
+      ])
+      .filter(x => x.content)
     messages.value = msgs.length ? msgs : [{ role: 'assistant', content: WELCOME }]
     scrollBottom()
-  } catch (e) {
+  } catch (e: any) {
     if (!isAuthError(e)) {
-      ElMessage.error(e.message || '加载会话失败')
+      ElMessage.error(e?.message || '加载会话失败')
     }
   }
 }
 
-async function onDeleteSession(session) {
+async function onDeleteSession(session: AiSession) {
   try {
     await ElMessageBox.confirm(
       `确定删除「${session.title || '新对话'}」吗？该会话的所有消息将一并删除。`,
@@ -557,7 +582,7 @@ async function onDeleteSession(session) {
       }
     }
     ElMessage.success('会话已删除')
-  } catch (e) {
+  } catch (e: any) {
     if (e !== 'cancel' && e !== 'close' && !isAuthError(e)) {
       ElMessage.error(e?.message || '删除失败')
     }
@@ -580,25 +605,25 @@ async function onClearAllSessions() {
     sessionsList.value = []
     await createNewSession({ silent: true })
     ElMessage.success('已清空全部会话')
-  } catch (e) {
+  } catch (e: any) {
     if (e !== 'cancel' && e !== 'close' && !isAuthError(e)) {
       ElMessage.error(e?.message || '清空失败')
     }
   }
 }
 
-function unwrapList(res) {
+function unwrapList<T = any>(res: any): T[] {
   if (Array.isArray(res)) return res
   if (Array.isArray(res?.data)) return res.data
   if (Array.isArray(res?.data?.data)) return res.data.data
   return []
 }
 
-function formatTime(t) {
+function formatTime(t?: string) {
   if (!t) return ''
   const d = new Date(t)
   if (isNaN(d.getTime())) return t
-  const pad = (n) => String(n).padStart(2, '0')
+  const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
@@ -660,6 +685,10 @@ async function ask() {
       throw new Error(errMsg)
     }
 
+    if (!resp.body) {
+      throw new Error('响应流不可用')
+    }
+
     const reader = resp.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
@@ -668,7 +697,7 @@ async function ask() {
     let currentEvent = ''
     let streamError = ''
 
-    const handleSseLine = (rawLine) => {
+    const handleSseLine = (rawLine: string) => {
       const line = rawLine.replace(/\r$/, '')
       if (!line) {
         currentEvent = ''
@@ -748,15 +777,15 @@ async function ask() {
         inList.updateTime = new Date().toISOString()
       }
     }
-  } catch (e) {
-    if (e.name === 'AbortError') {
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
       if (abortedByTimeout) {
         messages.value.pop()
         ElMessage.error('AI 导诊响应超时，请稍后再试')
       }
     } else {
       messages.value.pop()
-      ElMessage.error(e.message || 'AI 导诊服务繁忙，请稍后再试')
+      ElMessage.error(e?.message || 'AI 导诊服务繁忙，请稍后再试')
     }
   } finally {
     clearTimeout(timeout)

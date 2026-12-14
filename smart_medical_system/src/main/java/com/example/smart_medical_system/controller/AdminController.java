@@ -5,6 +5,7 @@ import com.example.smart_medical_system.dto.*;
 import com.example.smart_medical_system.entity.*;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AdminService;
+import com.example.smart_medical_system.service.AdminStatisticsService;
 import com.example.smart_medical_system.service.DoctorService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import jakarta.validation.Valid;
@@ -21,6 +22,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AdminController {
     private final AdminService adminService;
+    private final AdminStatisticsService adminStatisticsService;
     private final DoctorService doctorService;
     private final ScheduleMapper scheduleMapper;
     private final ScheduleCacheService scheduleCacheService;
@@ -164,5 +166,11 @@ public class AdminController {
     @GetMapping("/statistics/appointments/trend")
     public Result<?> appointmentTrend() {
         return Result.ok(adminService.getAppointmentTrend());
+    }
+
+    @GetMapping("/statistics/overview")
+    public Result<AdminStatisticsOverviewVO> statisticsOverview(
+            @RequestParam(defaultValue = "recent") String range) {
+        return Result.ok(adminStatisticsService.getOverview(range));
     }
 }
