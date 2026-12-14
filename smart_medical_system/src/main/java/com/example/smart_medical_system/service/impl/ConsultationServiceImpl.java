@@ -5,7 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.entity.*;
+import com.example.smart_medical_system.enums.AppointmentStatus;
+import com.example.smart_medical_system.enums.ConsultationStatus;
+import com.example.smart_medical_system.enums.SenderType;
 import com.example.smart_medical_system.mapper.*;
 import com.example.smart_medical_system.service.ConsultationService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
@@ -101,18 +105,22 @@ public class ConsultationServiceImpl implements ConsultationService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "消息内容不能为空");
         }
         Consultation c = verifyParticipant(consultationId, senderId, senderType);
-        if (!"IN_PROGRESS".equals(c.getStatus())) {
+        if (!ConsultationStatus.IN_PROGRESS.matches(c.getStatus())) {
             throw new BusinessException(ErrorCode.CONSULTATION_FINISHED);
         }
 
+        String normalizedSenderType = SenderType.fromCode(senderType)
+                .map(SenderType::getCode)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "无效的消息发送者类型"));
+
         ChatMessage msg = new ChatMessage();
         msg.setConsultationId(consultationId);
-        msg.setSenderType(senderType);
+        msg.setSenderType(normalizedSenderType);
         msg.setSenderId(senderId);
         msg.setContent(content.trim());
         msg.setSendTime(LocalDateTime.now());
         chatMessageMapper.insert(msg);
-        msg.setSenderName(resolveSenderName(senderType, senderId));
+        msg.setSenderName(resolveSenderName(normalizedSenderType, senderId));
 
         // 事务提交后再广播 WebSocket，避免未提交或回滚产生幻读消息
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -135,15 +143,15 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (c == null || !c.getDoctorId().equals(doctorId)) {
             throw new BusinessException(ErrorCode.CONSULTATION_NOT_FOUND);
         }
-        if (!"IN_PROGRESS".equals(c.getStatus())) {
+        if (!ConsultationStatus.IN_PROGRESS.matches(c.getStatus())) {
             throw new BusinessException(ErrorCode.CONSULTATION_FINISHED);
         }
         LocalDateTime now = LocalDateTime.now();
         int rows = consultationMapper.update(null, new LambdaUpdateWrapper<Consultation>()
                 .eq(Consultation::getId, consultationId)
                 .eq(Consultation::getDoctorId, doctorId)
-                .eq(Consultation::getStatus, "IN_PROGRESS")
-                .set(Consultation::getStatus, "COMPLETED")
+                .eq(Consultation::getStatus, ConsultationStatus.IN_PROGRESS.getCode())
+                .set(Consultation::getStatus, ConsultationStatus.COMPLETED.getCode())
                 .set(Consultation::getEndTime, now)
                 .set(Consultation::getUpdateTime, now));
         if (rows == 0) {
@@ -152,8 +160,8 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (c.getAppointmentId() != null) {
             appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                     .eq(Appointment::getId, c.getAppointmentId())
-                    .eq(Appointment::getStatus, "IN_PROGRESS")
-                    .set(Appointment::getStatus, "COMPLETED")
+                    .eq(Appointment::getStatus, AppointmentStatus.IN_PROGRESS.getCode())
+                    .set(Appointment::getStatus, AppointmentStatus.COMPLETED.getCode())
                     .set(Appointment::getUpdateTime, now));
         }
 
@@ -185,8 +193,8 @@ public class ConsultationServiceImpl implements ConsultationService {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
         boolean authorized =
-                ("PATIENT".equals(currentRole) && appt.getPatientId().equals(currentUserId))
-                || ("DOCTOR".equals(currentRole) && appt.getDoctorId().equals(currentUserId));
+                (AuthContext.ROLE_PATIENT.equals(currentRole) && appt.getPatientId().equals(currentUserId))
+                || (AuthContext.ROLE_DOCTOR.equals(currentRole) && appt.getDoctorId().equals(currentUserId));
         if (!authorized) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限访问该预约的问诊会话");
         }
@@ -197,13 +205,13 @@ public class ConsultationServiceImpl implements ConsultationService {
             return existing;
         }
 
-        if ("UNPAID".equals(appt.getStatus())) {
+        if (AppointmentStatus.UNPAID.matches(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约尚未支付，请先完成支付");
         }
-        if ("PAID".equals(appt.getStatus())) {
+        if (AppointmentStatus.PAID.matches(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "医生尚未确认接诊，请等待医生确认接诊后再进入问诊");
         }
-        if (!"IN_PROGRESS".equals(appt.getStatus())) {
+        if (!AppointmentStatus.IN_PROGRESS.matches(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可发起问诊");
         }
 
@@ -213,7 +221,7 @@ public class ConsultationServiceImpl implements ConsultationService {
                 c.setAppointmentId(appointmentId);
                 c.setPatientId(appt.getPatientId());
                 c.setDoctorId(appt.getDoctorId());
-                c.setStatus("IN_PROGRESS");
+                c.setStatus(ConsultationStatus.IN_PROGRESS.getCode());
                 c.setStartTime(LocalDateTime.now());
                 consultationMapper.insert(c);
                 return c;
@@ -238,8 +246,8 @@ public class ConsultationServiceImpl implements ConsultationService {
             throw new BusinessException(ErrorCode.CONSULTATION_NOT_FOUND);
         }
         boolean authorized =
-                ("PATIENT".equals(role) && c.getPatientId().equals(userId))
-                || ("DOCTOR".equals(role) && c.getDoctorId().equals(userId));
+                (AuthContext.ROLE_PATIENT.equals(role) && c.getPatientId().equals(userId))
+                || (AuthContext.ROLE_DOCTOR.equals(role) && c.getDoctorId().equals(userId));
         if (!authorized) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限访问该问诊会话");
         }
@@ -334,11 +342,11 @@ public class ConsultationServiceImpl implements ConsultationService {
     private void fillSenderNames(List<ChatMessage> messages) {
         if (messages == null || messages.isEmpty()) return;
         Set<Long> patientIds = messages.stream()
-                .filter(m -> "PATIENT".equals(m.getSenderType()) && m.getSenderId() != null)
+                .filter(m -> SenderType.PATIENT.matches(m.getSenderType()) && m.getSenderId() != null)
                 .map(ChatMessage::getSenderId)
                 .collect(Collectors.toSet());
         Set<Long> doctorIds = messages.stream()
-                .filter(m -> "DOCTOR".equals(m.getSenderType()) && m.getSenderId() != null)
+                .filter(m -> SenderType.DOCTOR.matches(m.getSenderType()) && m.getSenderId() != null)
                 .map(ChatMessage::getSenderId)
                 .collect(Collectors.toSet());
 
@@ -359,9 +367,9 @@ public class ConsultationServiceImpl implements ConsultationService {
             }
         }
         for (ChatMessage m : messages) {
-            if ("PATIENT".equals(m.getSenderType()) && m.getSenderId() != null) {
+            if (SenderType.PATIENT.matches(m.getSenderType()) && m.getSenderId() != null) {
                 m.setSenderName(patientNames.get(m.getSenderId()));
-            } else if ("DOCTOR".equals(m.getSenderType()) && m.getSenderId() != null) {
+            } else if (SenderType.DOCTOR.matches(m.getSenderType()) && m.getSenderId() != null) {
                 m.setSenderName(doctorNames.get(m.getSenderId()));
             }
         }
@@ -369,11 +377,11 @@ public class ConsultationServiceImpl implements ConsultationService {
 
     private String resolveSenderName(String senderType, Long senderId) {
         if (senderId == null) return null;
-        if ("PATIENT".equals(senderType)) {
+        if (SenderType.PATIENT.matches(senderType)) {
             Patient p = patientMapper.selectById(senderId);
             return (p != null && p.getName() != null && !p.getName().isBlank()) ? p.getName().trim() : null;
         }
-        if ("DOCTOR".equals(senderType)) {
+        if (SenderType.DOCTOR.matches(senderType)) {
             Doctor d = doctorMapper.selectById(senderId);
             return (d != null && d.getName() != null && !d.getName().isBlank()) ? d.getName().trim() : null;
         }

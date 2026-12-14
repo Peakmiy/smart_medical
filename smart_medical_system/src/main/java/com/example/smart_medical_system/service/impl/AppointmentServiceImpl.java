@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AppointmentProperties;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.dto.AppointmentVO;
 import com.example.smart_medical_system.entity.Appointment;
@@ -14,6 +15,8 @@ import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
+import com.example.smart_medical_system.enums.AppointmentStatus;
+import com.example.smart_medical_system.enums.ConsultationStatus;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
@@ -98,7 +101,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         Long dupCount = appointmentMapper.selectCount(new LambdaQueryWrapper<Appointment>()
                 .eq(Appointment::getPatientId, patientId)
                 .eq(Appointment::getScheduleId, schedule.getId())
-                .ne(Appointment::getStatus, "CANCELLED"));
+                .ne(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode()));
         if (dupCount != null && dupCount > 0) {
             throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您已预约该时段，请勿重复挂号");
         }
@@ -121,7 +124,7 @@ public class AppointmentServiceImpl implements AppointmentService {
         appt.setScheduleId(schedule.getId());
         appt.setAppointmentDate(schedule.getScheduleDate());
         appt.setPeriod(schedule.getPeriod());
-        appt.setStatus("UNPAID");
+        appt.setStatus(AppointmentStatus.UNPAID.getCode());
         appt.setCreateTime(now);
         appt.setUpdateTime(now);
         appointmentMapper.insert(appt);
@@ -140,15 +143,15 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
         // 支付前惰性超时校验：即便定时任务尚未扫到，超时订单也不允许再支付，立即在独立事务中释放号源
-        if ("UNPAID".equals(appt.getStatus()) && isExpired(appt, LocalDateTime.now())) {
+        if (AppointmentStatus.UNPAID.matches(appt.getStatus()) && isExpired(appt, LocalDateTime.now())) {
             cancelIfExpired(appointmentId);
             throw new BusinessException(ErrorCode.BAD_REQUEST, "预约已超过支付时限，已自动取消并释放号源");
         }
         int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getId, appointmentId)
                 .eq(Appointment::getPatientId, patientId)
-                .eq(Appointment::getStatus, "UNPAID")
-                .set(Appointment::getStatus, "PAID")
+                .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
+                .set(Appointment::getStatus, AppointmentStatus.PAID.getCode())
                 .set(Appointment::getPayTime, LocalDateTime.now())
                 .set(Appointment::getUpdateTime, LocalDateTime.now()));
         if (rows == 0) {
@@ -165,15 +168,15 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (appt == null || !appt.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
-        if (!"UNPAID".equals(appt.getStatus()) && !"PAID".equals(appt.getStatus())) {
+        if (!AppointmentStatus.isCancellable(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "就诊中、已完成或已取消的预约无法取消");
         }
         // 原子条件更新，防止并发重复取消导致多次退号
         int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getId, appointmentId)
                 .eq(Appointment::getPatientId, patientId)
-                .in(Appointment::getStatus, List.of("UNPAID", "PAID"))
-                .set(Appointment::getStatus, "CANCELLED")
+                .in(Appointment::getStatus, List.of(AppointmentStatus.UNPAID.getCode(), AppointmentStatus.PAID.getCode()))
+                .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
                 .set(Appointment::getUpdateTime, LocalDateTime.now()));
         if (rows == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可取消");
@@ -293,8 +296,8 @@ public class AppointmentServiceImpl implements AppointmentService {
         int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getId, appointmentId)
                 .eq(Appointment::getDoctorId, doctorId)
-                .eq(Appointment::getStatus, "PAID")
-                .set(Appointment::getStatus, "IN_PROGRESS")
+                .eq(Appointment::getStatus, AppointmentStatus.PAID.getCode())
+                .set(Appointment::getStatus, AppointmentStatus.IN_PROGRESS.getCode())
                 .set(Appointment::getUpdateTime, LocalDateTime.now()));
         if (rows == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可接诊，需先完成支付");
@@ -307,7 +310,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             c.setAppointmentId(appointmentId);
             c.setPatientId(appt.getPatientId());
             c.setDoctorId(doctorId);
-            c.setStatus("IN_PROGRESS");
+            c.setStatus(ConsultationStatus.IN_PROGRESS.getCode());
             c.setStartTime(LocalDateTime.now());
             consultationMapper.insert(c);
         }
@@ -326,8 +329,8 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
         boolean authorized =
-                ("PATIENT".equals(currentRole) && appt.getPatientId().equals(currentUserId))
-                || ("DOCTOR".equals(currentRole) && appt.getDoctorId().equals(currentUserId));
+                (AuthContext.ROLE_PATIENT.equals(currentRole) && appt.getPatientId().equals(currentUserId))
+                || (AuthContext.ROLE_DOCTOR.equals(currentRole) && appt.getDoctorId().equals(currentUserId));
         if (!authorized) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限查看该预约记录");
         }
@@ -359,7 +362,7 @@ public class AppointmentServiceImpl implements AppointmentService {
                 .minusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes());
         List<Appointment> expiredList = appointmentMapper.selectList(
                 new LambdaQueryWrapper<Appointment>()
-                        .eq(Appointment::getStatus, "UNPAID")
+                        .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
                         .le(Appointment::getCreateTime, cutoff)
                         .orderByAsc(Appointment::getCreateTime)
                         .last("LIMIT " + DB_FALLBACK_BATCH_SIZE));
@@ -381,7 +384,7 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     private boolean doCancelIfExpired(Long appointmentId) {
         Appointment appt = appointmentMapper.selectById(appointmentId);
-        if (appt == null || !"UNPAID".equals(appt.getStatus())) {
+        if (appt == null || !AppointmentStatus.UNPAID.matches(appt.getStatus())) {
             delayQueueService.remove(appointmentId);
             return false;
         }
@@ -396,8 +399,8 @@ public class AppointmentServiceImpl implements AppointmentService {
         // 原子条件更新：仅当仍为 UNPAID 才置为 CANCELLED，避免与 pay()/cancel() 并发冲突
         int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getId, appointmentId)
-                .eq(Appointment::getStatus, "UNPAID")
-                .set(Appointment::getStatus, "CANCELLED")
+                .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
+                .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
                 .set(Appointment::getUpdateTime, now));
         if (rows == 0) {
             delayQueueService.remove(appointmentId);
@@ -422,7 +425,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     }
 
     private LocalDateTime resolvePayExpireTime(Appointment appt) {
-        if (appt == null || !"UNPAID".equals(appt.getStatus()) || appt.getCreateTime() == null) {
+        if (appt == null || !AppointmentStatus.UNPAID.matches(appt.getStatus()) || appt.getCreateTime() == null) {
             return null;
         }
         return appt.getCreateTime().plusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes());

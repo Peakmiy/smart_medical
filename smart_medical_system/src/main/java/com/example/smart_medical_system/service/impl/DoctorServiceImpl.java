@@ -14,6 +14,8 @@ import com.example.smart_medical_system.dto.ScheduleRequest;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Schedule;
+import com.example.smart_medical_system.enums.GenderEnum;
+import com.example.smart_medical_system.enums.PeriodEnum;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
@@ -79,6 +81,9 @@ public class DoctorServiceImpl implements DoctorService {
             entity.setName(trimmedName);
         }
         if (req.getGender() != null) {
+            if (!GenderEnum.isValid(req.getGender())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
+            }
             entity.setGender(req.getGender());
         }
         if (req.getSpecialty() != null) {
@@ -195,7 +200,7 @@ public class DoctorServiceImpl implements DoctorService {
     }
 
     private void validatePeriodAndCapacity(String period, Integer maxPatients) {
-        if (!"AM".equals(period) && !"PM".equals(period)) {
+        if (!PeriodEnum.isValid(period)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "排班时段仅支持 AM 或 PM");
         }
         if (maxPatients == null || maxPatients <= 0 || maxPatients > 500) {

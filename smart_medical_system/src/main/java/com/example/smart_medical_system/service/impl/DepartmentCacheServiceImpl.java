@@ -9,7 +9,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -25,17 +25,18 @@ import java.util.concurrent.ThreadLocalRandom;
 public class DepartmentCacheServiceImpl implements DepartmentCacheService {
     private static final Duration CACHE_TTL = Duration.ofMinutes(10);
     private static final String LEGACY_DEPT_ALL_KEY = "departments:all";
+    private static final TypeReference<List<Department>> DEPARTMENT_LIST_TYPE = new TypeReference<>() {};
 
     private final DepartmentMapper departmentMapper;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
 
     @Override
     public List<Department> getAllDepartments() {
         try {
-            Object cached = redisTemplate.opsForValue().get(RedisContents.DEPARTMENT_ALL_KEY);
-            if (cached instanceof String json && !json.isBlank()) {
-                return objectMapper.readValue(json, new TypeReference<List<Department>>() {});
+            String json = stringRedisTemplate.opsForValue().get(RedisContents.DEPARTMENT_ALL_KEY);
+            if (json != null && !json.isBlank()) {
+                return objectMapper.readValue(json, DEPARTMENT_LIST_TYPE);
             }
         } catch (Exception e) {
             log.warn("读取科室 Redis 缓存失败，将降级查询数据库: {}", e.getMessage());
@@ -46,7 +47,7 @@ public class DepartmentCacheServiceImpl implements DepartmentCacheService {
 
         try {
             Duration ttlWithJitter = CACHE_TTL.plusSeconds(ThreadLocalRandom.current().nextInt(60));
-            redisTemplate.opsForValue().set(
+            stringRedisTemplate.opsForValue().set(
                     RedisContents.DEPARTMENT_ALL_KEY,
                     objectMapper.writeValueAsString(all),
                     ttlWithJitter);
@@ -59,7 +60,7 @@ public class DepartmentCacheServiceImpl implements DepartmentCacheService {
     @Override
     public void evict() {
         try {
-            redisTemplate.delete(List.of(RedisContents.DEPARTMENT_ALL_KEY, LEGACY_DEPT_ALL_KEY));
+            stringRedisTemplate.delete(List.of(RedisContents.DEPARTMENT_ALL_KEY, LEGACY_DEPT_ALL_KEY));
         } catch (Exception e) {
             log.warn("清理科室 Redis 缓存失败: {}", e.getMessage());
         }

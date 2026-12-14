@@ -3,6 +3,7 @@ package com.example.smart_medical_system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.PrescriptionRequest;
 import com.example.smart_medical_system.entity.MedicalRecord;
 import com.example.smart_medical_system.entity.Medicine;
@@ -65,8 +66,8 @@ public class PrescriptionServiceImpl implements PrescriptionService {
             throw new BusinessException(ErrorCode.MEDICAL_RECORD_NOT_FOUND);
         }
         boolean authorized =
-                ("PATIENT".equals(currentRole) && Objects.equals(mr.getPatientId(), currentUserId))
-                || ("DOCTOR".equals(currentRole) && Objects.equals(mr.getDoctorId(), currentUserId));
+                (AuthContext.ROLE_PATIENT.equals(currentRole) && Objects.equals(mr.getPatientId(), currentUserId))
+                || (AuthContext.ROLE_DOCTOR.equals(currentRole) && Objects.equals(mr.getDoctorId(), currentUserId));
         if (!authorized) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限查看该处方");
         }

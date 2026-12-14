@@ -4,6 +4,8 @@ import com.example.smart_medical_system.entity.ChatMessage;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.enums.ConsultationStatus;
+import com.example.smart_medical_system.enums.SenderType;
 import com.example.smart_medical_system.mapper.ChatMessageMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
@@ -74,9 +76,9 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
             }
         }
         Consultation consultation = consultationMapper.selectById(cid);
-        if (consultation == null || !"IN_PROGRESS".equals(consultation.getStatus())) {
+        if (consultation == null || !ConsultationStatus.IN_PROGRESS.matches(consultation.getStatus())) {
             log.warn("Reject ws message for non-active consultation | consultationId={}", cid);
-            if (consultation != null && "COMPLETED".equals(consultation.getStatus())) {
+            if (consultation != null && ConsultationStatus.COMPLETED.matches(consultation.getStatus())) {
                 sendConsultationFinishedToSession(safeSender != null ? safeSender : session, cid, consultation.getEndTime());
             }
             return;
@@ -84,26 +86,31 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
 
         Long userId = (Long) session.getAttributes().get("userId");
         String role = (String) session.getAttributes().get("role");
+        String senderType = SenderType.fromCode(role).map(SenderType::getCode).orElse(null);
+        if (senderType == null) {
+            log.warn("Reject ws message with invalid sender role | consultationId={} | role={}", cid, role);
+            return;
+        }
 
         ChatMessage msg = new ChatMessage();
         msg.setConsultationId(cid);
-        msg.setSenderType(role);
+        msg.setSenderType(senderType);
         msg.setSenderId(userId);
         msg.setContent(payload.trim());
         msg.setSendTime(LocalDateTime.now());
         chatMessageMapper.insert(msg);
-        msg.setSenderName(resolveSenderName(role, userId));
+        msg.setSenderName(resolveSenderName(senderType, userId));
 
         broadcastMessage(msg);
     }
 
-    private String resolveSenderName(String role, Long userId) {
+    private String resolveSenderName(String senderType, Long userId) {
         if (userId == null) return null;
-        if ("PATIENT".equals(role)) {
+        if (SenderType.PATIENT.matches(senderType)) {
             Patient p = patientMapper.selectById(userId);
             return (p != null && p.getName() != null && !p.getName().isBlank()) ? p.getName().trim() : null;
         }
-        if ("DOCTOR".equals(role)) {
+        if (SenderType.DOCTOR.matches(senderType)) {
             Doctor d = doctorMapper.selectById(userId);
             return (d != null && d.getName() != null && !d.getName().isBlank()) ? d.getName().trim() : null;
         }
@@ -167,7 +174,7 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
                 "type", "SYSTEM",
                 "event", "CONSULTATION_FINISHED",
                 "consultationId", consultationId,
-                "status", "COMPLETED",
+                "status", ConsultationStatus.COMPLETED.getCode(),
                 "endTime", (endTime != null ? endTime : LocalDateTime.now()).toString(),
                 "message", "医生已结束本次问诊，您可以前往查看电子病历与处方"
         );

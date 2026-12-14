@@ -8,6 +8,8 @@ import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
+import com.example.smart_medical_system.enums.AppointmentStatus;
+import com.example.smart_medical_system.enums.PeriodEnum;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
@@ -220,7 +222,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
         List<Schedule> sorted = schedules.stream()
                 .sorted(Comparator
                         .comparing(Schedule::getScheduleDate, Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(s -> "AM".equalsIgnoreCase(s.getPeriod()) ? 0 : 1)
+                        .thenComparing(s -> PeriodEnum.AM.matchesIgnoreCase(s.getPeriod()) ? 0 : 1)
                         .thenComparing(s -> Integer.valueOf(1).equals(s.getStatus()) ? 0 : 1)
                         .thenComparing(s -> -Math.max(0, safeInt(s.getMaxPatients()) - safeInt(s.getReservedCount()))))
                 .toList();
@@ -333,7 +335,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
             List<Schedule> availSchedules = upcomingByDoctor.getOrDefault(d.getId(), Collections.emptyList());
             availSchedules.sort(Comparator
                     .comparing(Schedule::getScheduleDate, Comparator.nullsLast(Comparator.naturalOrder()))
-                    .thenComparing(s -> "AM".equalsIgnoreCase(s.getPeriod()) ? 0 : 1));
+                    .thenComparing(s -> PeriodEnum.AM.matchesIgnoreCase(s.getPeriod()) ? 0 : 1));
             int upcomingSlots = availSchedules.stream()
                     .mapToInt(s -> Math.max(0, safeInt(s.getMaxPatients()) - safeInt(s.getReservedCount())))
                     .sum();
@@ -391,7 +393,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
         }
         if (upcomingOnly) {
             qw.ge(Appointment::getAppointmentDate, LocalDate.now())
-                    .ne(Appointment::getStatus, "CANCELLED");
+                    .ne(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode());
             qw.orderByAsc(Appointment::getAppointmentDate).orderByAsc(Appointment::getPeriod);
         } else {
             qw.orderByDesc(Appointment::getAppointmentDate).orderByDesc(Appointment::getCreateTime);
@@ -464,17 +466,11 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
     }
 
     private String normalizePeriod(String period) {
-        if (period == null || period.isBlank()) return null;
-        String p = period.trim().toUpperCase(Locale.ROOT);
-        if ("AM".equals(p) || "上午".equals(p) || "早".equals(p)) return "AM";
-        if ("PM".equals(p) || "下午".equals(p) || "午".equals(p)) return "PM";
-        return null;
+        return PeriodEnum.parseFlexible(period).map(PeriodEnum::getCode).orElse(null);
     }
 
     private String periodLabel(String period) {
-        if ("AM".equalsIgnoreCase(period)) return "上午";
-        if ("PM".equalsIgnoreCase(period)) return "下午";
-        return period == null ? "" : period;
+        return PeriodEnum.formatLabel(period);
     }
 
     private String computeAvailabilityStatus(int totalSlots, int remainingSlots) {
@@ -546,12 +542,17 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
         for (String part : raw.split("[,，\\s]+")) {
             String s = part.trim().toUpperCase(Locale.ROOT);
             if (s.isEmpty()) continue;
+            AppointmentStatus matched = AppointmentStatus.fromCode(s).orElse(null);
+            if (matched != null) {
+                list.add(matched.getCode());
+                continue;
+            }
             switch (s) {
-                case "UNPAID", "待支付", "未支付" -> list.add("UNPAID");
-                case "PAID", "已支付", "待就诊" -> list.add("PAID");
-                case "IN_PROGRESS", "就诊中", "进行中" -> list.add("IN_PROGRESS");
-                case "COMPLETED", "已完成" -> list.add("COMPLETED");
-                case "CANCELLED", "CANCELED", "已取消" -> list.add("CANCELLED");
+                case "待支付", "未支付" -> list.add(AppointmentStatus.UNPAID.getCode());
+                case "已支付", "待就诊" -> list.add(AppointmentStatus.PAID.getCode());
+                case "就诊中", "进行中" -> list.add(AppointmentStatus.IN_PROGRESS.getCode());
+                case "已完成" -> list.add(AppointmentStatus.COMPLETED.getCode());
+                case "CANCELED", "已取消" -> list.add(AppointmentStatus.CANCELLED.getCode());
                 default -> list.add(s);
             }
         }
@@ -560,14 +561,15 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
 
     private String appointmentStatusLabel(String status) {
         if (status == null) return "";
-        return switch (status.toUpperCase(Locale.ROOT)) {
-            case "UNPAID" -> "待支付";
-            case "PAID" -> "已支付（待就诊）";
-            case "IN_PROGRESS" -> "就诊中";
-            case "COMPLETED" -> "已完成";
-            case "CANCELLED" -> "已取消";
-            default -> status;
-        };
+        return AppointmentStatus.fromCode(status)
+                .map(s -> switch (s) {
+                    case UNPAID -> "待支付";
+                    case PAID -> "已支付（待就诊）";
+                    case IN_PROGRESS -> "就诊中";
+                    case COMPLETED -> "已完成";
+                    case CANCELLED -> "已取消";
+                })
+                .orElse(status);
     }
 
     private int normalizeLimit(Integer limit, int defaultVal, int maxVal) {

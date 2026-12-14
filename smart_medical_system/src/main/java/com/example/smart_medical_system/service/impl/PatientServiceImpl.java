@@ -12,6 +12,7 @@ import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.PatientProfileUpdateRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.enums.GenderEnum;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.PatientService;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +58,7 @@ public class PatientServiceImpl implements PatientService {
         Patient p = new Patient();
         p.setPhone(req.getPhone());
         p.setPassword(passwordEncoder.encode(req.getPassword()));
+        p.setGender(GenderEnum.UNKNOWN.getCode());
         p.setStatus(1);
         patientMapper.insert(p);
         redisTemplate.delete(key);
@@ -135,6 +137,9 @@ public class PatientServiceImpl implements PatientService {
             entity.setName(trimmedName);
         }
         if (req.getGender() != null) {
+            if (!GenderEnum.isValid(req.getGender())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
+            }
             entity.setGender(req.getGender());
         }
         if (req.getAge() != null) {

@@ -17,6 +17,8 @@ import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
+import com.example.smart_medical_system.enums.AppointmentStatus;
+import com.example.smart_medical_system.enums.GenderEnum;
 import com.example.smart_medical_system.mapper.AdminMapper;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
@@ -113,6 +115,11 @@ public class AdminServiceImpl implements AdminService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "密码长度不能少于 6 位");
         }
         doctor.setPassword(passwordEncoder.encode(rawPassword));
+        if (doctor.getGender() == null) {
+            doctor.setGender(GenderEnum.UNKNOWN.getCode());
+        } else if (!GenderEnum.isValid(doctor.getGender())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
+        }
         doctor.setStatus(1);
         doctorMapper.insert(doctor);
         return doctor;
@@ -123,6 +130,9 @@ public class AdminServiceImpl implements AdminService {
         Doctor existing = doctorMapper.selectById(id);
         if (existing == null) {
             throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+        }
+        if (doctor.getGender() != null && !GenderEnum.isValid(doctor.getGender())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
         }
         doctor.setId(id);
         boolean passwordChanged = false;
@@ -304,14 +314,14 @@ public class AdminServiceImpl implements AdminService {
         Long activeCount = appointmentMapper.selectCount(
                 new LambdaQueryWrapper<Appointment>()
                         .eq(Appointment::getScheduleId, schedule.getId())
-                        .ne(Appointment::getStatus, "CANCELLED"));
+                        .ne(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode()));
         return activeCount != null && activeCount > 0;
     }
 
     private boolean detachCancelledAndDeleteSchedule(Long scheduleId) {
         appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getScheduleId, scheduleId)
-                .eq(Appointment::getStatus, "CANCELLED")
+                .eq(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
                 .set(Appointment::getScheduleId, null));
         int deleted = scheduleMapper.delete(new LambdaQueryWrapper<Schedule>()
                 .eq(Schedule::getId, scheduleId)

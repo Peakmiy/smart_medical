@@ -3,9 +3,11 @@ package com.example.smart_medical_system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.MedicalRecordRequest;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.MedicalRecord;
+import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.MedicalRecordMapper;
 import com.example.smart_medical_system.service.MedicalRecordService;
@@ -29,8 +31,8 @@ public class MedicalRecordServiceImpl implements MedicalRecordService {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
         boolean authorized =
-                ("PATIENT".equals(currentRole) && Objects.equals(appt.getPatientId(), currentUserId))
-                || ("DOCTOR".equals(currentRole) && Objects.equals(appt.getDoctorId(), currentUserId));
+                (AuthContext.ROLE_PATIENT.equals(currentRole) && Objects.equals(appt.getPatientId(), currentUserId))
+                || (AuthContext.ROLE_DOCTOR.equals(currentRole) && Objects.equals(appt.getDoctorId(), currentUserId));
         if (!authorized) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限查看该电子病历");
         }
@@ -50,7 +52,7 @@ public class MedicalRecordServiceImpl implements MedicalRecordService {
         if (!Objects.equals(appt.getDoctorId(), doctorId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限为其他医生的预约创建病历");
         }
-        if (!"IN_PROGRESS".equals(appt.getStatus()) && !"COMPLETED".equals(appt.getStatus())) {
+        if (!AppointmentStatus.canWriteMedicalRecord(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "仅就诊中或已完成的预约可填写病历");
         }
         Long exists = medicalRecordMapper.selectCount(new LambdaQueryWrapper<MedicalRecord>()

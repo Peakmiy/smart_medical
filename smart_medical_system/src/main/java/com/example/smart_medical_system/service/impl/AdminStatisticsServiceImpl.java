@@ -13,6 +13,9 @@ import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Schedule;
+import com.example.smart_medical_system.enums.AppointmentStatus;
+import com.example.smart_medical_system.enums.ConsultationStatus;
+import com.example.smart_medical_system.enums.PeriodEnum;
 import com.example.smart_medical_system.mapper.AiDiagnosisMapper;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
@@ -73,7 +76,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
         long medicineCount = safeCount(medicineMapper.selectCount(null));
         long consultationCount = safeCount(consultationMapper.selectCount(null));
         long completedConsultationCount = safeCount(consultationMapper.selectCount(
-                new LambdaQueryWrapper<Consultation>().eq(Consultation::getStatus, "COMPLETED")));
+                new LambdaQueryWrapper<Consultation>().eq(Consultation::getStatus, ConsultationStatus.COMPLETED.getCode())));
         long aiDiagnosisCount = safeCount(aiDiagnosisMapper.selectCount(null));
 
         // 1. 医生与科室映射、职称统计
@@ -135,20 +138,22 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
                 paidAppointments++;
             }
 
-            String status = appt.getStatus() == null ? "" : appt.getStatus();
-            switch (status) {
-                case "COMPLETED" -> completedAppointments++;
-                case "IN_PROGRESS" -> inProgressAppointments++;
-                case "UNPAID" -> unpaidAppointments++;
-                case "CANCELLED" -> cancelledAppointments++;
-                default -> {
-                    // PAID 状态在下方按 total - 其他 或直接单独统计
+            AppointmentStatus apptStatus = AppointmentStatus.fromCode(appt.getStatus()).orElse(null);
+            if (apptStatus != null) {
+                switch (apptStatus) {
+                    case COMPLETED -> completedAppointments++;
+                    case IN_PROGRESS -> inProgressAppointments++;
+                    case UNPAID -> unpaidAppointments++;
+                    case CANCELLED -> cancelledAppointments++;
+                    case PAID -> {
+                        // PAID 状态在下方按状态单独统计
+                    }
                 }
             }
 
-            if ("AM".equalsIgnoreCase(appt.getPeriod())) {
+            if (PeriodEnum.AM.matchesIgnoreCase(appt.getPeriod())) {
                 amCount++;
-            } else if ("PM".equalsIgnoreCase(appt.getPeriod())) {
+            } else if (PeriodEnum.PM.matchesIgnoreCase(appt.getPeriod())) {
                 pmCount++;
             }
 
@@ -164,7 +169,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
                     if (isPaid) {
                         bucket[1]++;
                     }
-                    if ("COMPLETED".equals(status)) {
+                    if (apptStatus == AppointmentStatus.COMPLETED) {
                         bucket[2]++;
                     }
                 }
@@ -180,7 +185,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
         }
 
         long paidWaitingCount = appointments.stream()
-                .filter(a -> "PAID".equals(a.getStatus()))
+                .filter(a -> AppointmentStatus.PAID.matches(a.getStatus()))
                 .count();
 
         // 3. 未来 7 天排班号源负载按科室聚合
@@ -217,11 +222,11 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
 
         // 5. 组装状态分布
         List<StatusItem> statusDistribution = List.of(
-                new StatusItem("COMPLETED", "已完成", completedAppointments),
-                new StatusItem("PAID", "已支付待诊", paidWaitingCount),
-                new StatusItem("IN_PROGRESS", "就诊中", inProgressAppointments),
-                new StatusItem("UNPAID", "待支付", unpaidAppointments),
-                new StatusItem("CANCELLED", "已取消", cancelledAppointments)
+                new StatusItem(AppointmentStatus.COMPLETED.getCode(), "已完成", completedAppointments),
+                new StatusItem(AppointmentStatus.PAID.getCode(), "已支付待诊", paidWaitingCount),
+                new StatusItem(AppointmentStatus.IN_PROGRESS.getCode(), "就诊中", inProgressAppointments),
+                new StatusItem(AppointmentStatus.UNPAID.getCode(), "待支付", unpaidAppointments),
+                new StatusItem(AppointmentStatus.CANCELLED.getCode(), "已取消", cancelledAppointments)
         );
 
         // 6. 组装各科室统计（按预约量、未来已约、医生数降序）
@@ -251,8 +256,8 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
 
         // 7. 时段分布与职称分布
         List<PeriodItem> periodDistribution = List.of(
-                new PeriodItem("AM", "上午门诊", amCount),
-                new PeriodItem("PM", "下午门诊", pmCount)
+                new PeriodItem(PeriodEnum.AM.getCode(), "上午门诊", amCount),
+                new PeriodItem(PeriodEnum.PM.getCode(), "下午门诊", pmCount)
         );
 
         List<TitleItem> titleDistribution = titleCounts.entrySet().stream()
