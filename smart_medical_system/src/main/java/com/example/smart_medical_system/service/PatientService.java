@@ -11,13 +11,25 @@ import com.example.smart_medical_system.entity.Patient;
 
 public interface PatientService {
 
-    void sendCode(String phone);
+    default void sendCode(String phone) {
+        sendCode(phone, null);
+    }
 
-    LoginResponse register(RegisterRequest req);
+    void sendCode(String phone, String clientIp);
+
+    default LoginResponse register(RegisterRequest req) {
+        return register(req, null);
+    }
+
+    LoginResponse register(RegisterRequest req, String clientIp);
 
     LoginResponse login(LoginRequest req);
 
-    LoginResponse loginByCode(LoginByCodeRequest req);
+    default LoginResponse loginByCode(LoginByCodeRequest req) {
+        return loginByCode(req, null);
+    }
+
+    LoginResponse loginByCode(LoginByCodeRequest req, String clientIp);
 
     Patient getProfile(Long patientId);
 

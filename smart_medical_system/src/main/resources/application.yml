@@ -74,6 +74,20 @@ appointment:
   db-fallback-interval-ms: 60000
   create-lock-ttl-seconds: 10
 
+# 短信验证码防爆破与限流配置
+sms:
+  code:
+    code-ttl-seconds: 300
+    send-cooldown-seconds: 60
+    max-verify-attempts: 5
+    verify-phone-window-seconds: 900
+    verify-phone-max-requests: 10
+    verify-ip-window-seconds: 60
+    verify-ip-max-requests: 20
+    send-phone-daily-max: 10
+    send-ip-window-seconds: 60
+    send-ip-max-requests: 10
+
 # 日志
 logging:
   level:

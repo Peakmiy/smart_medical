@@ -6,5 +6,10 @@ public class RedisContents {
     public static final String SCHEDULE_DOCTOR_MONTH_PREFIX = "schedule:doctor:";
     public static final String LOGIN_CODE_KEY = "sms:code:";
     public static final String LOGIN_CODE_COOL_DOWN_KEY = "sms:cooldown:";
+    public static final String SMS_VERIFY_FAIL_KEY = "sms:verify:fail:";
+    public static final String SMS_VERIFY_PHONE_LIMIT_KEY = "sms:verify:limit:phone:";
+    public static final String SMS_VERIFY_IP_LIMIT_KEY = "sms:verify:limit:ip:";
+    public static final String SMS_SEND_DAILY_LIMIT_KEY = "sms:send:daily:";
+    public static final String SMS_SEND_IP_LIMIT_KEY = "sms:send:limit:ip:";
     public static final String AI_TRIAGE_RATE_LIMIT_KEY = "ai:triage:ratelimit:";
 }

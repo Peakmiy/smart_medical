@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.common.ValidationConstants;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.LoginRequest;
@@ -15,54 +16,50 @@ import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.enums.GenderEnum;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.PatientService;
+import com.example.smart_medical_system.service.SmsCodeService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-
-
-import java.time.Duration;
-import java.util.Random;
-
-import static com.example.smart_medical_system.config.RedisContents.LOGIN_CODE_COOL_DOWN_KEY;
-import static com.example.smart_medical_system.config.RedisContents.LOGIN_CODE_KEY;
 
 @Service
 @RequiredArgsConstructor
 public class PatientServiceImpl implements PatientService {
     private final PatientMapper patientMapper;
     private final PasswordEncoder passwordEncoder;
-    private final StringRedisTemplate stringRedisTemplate;
+    private final SmsCodeService smsCodeService;
 
     @Override
-    public void sendCode(String phone) {
-        String cooldownKey = LOGIN_CODE_COOL_DOWN_KEY + phone;
-        if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(cooldownKey)))
-            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码发送过于频繁，请 60 秒后再试");
-        String code = String.format("%06d", new Random().nextInt(1_000_000));
-        stringRedisTemplate.opsForValue().set(LOGIN_CODE_KEY + phone, code, Duration.ofMinutes(5));
-        stringRedisTemplate.opsForValue().set(cooldownKey, "1", Duration.ofSeconds(60));
-        System.out.println("=== Verification code for " + phone + ": " + code + " ===");
+    public void sendCode(String phone, String clientIp) {
+        String normalizedPhone = validatePhone(phone);
+        smsCodeService.sendCode(normalizedPhone, clientIp);
     }
 
     @Override
-    public LoginResponse register(RegisterRequest req) {
-        String key = LOGIN_CODE_KEY + req.getPhone();
-        String storedCode = stringRedisTemplate.opsForValue().get(key);
-        if (storedCode == null || !storedCode.equals(req.getCode().trim()))
-            throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
+    public LoginResponse register(RegisterRequest req, String clientIp) {
+        String phone = validatePhone(req == null ? null : req.getPhone());
+        smsCodeService.verifyCode(phone, req.getCode(), clientIp);
         Patient exist = patientMapper.selectOne(
-                new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, req.getPhone()));
+                new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, phone));
         if (exist != null) throw new BusinessException(ErrorCode.PATIENT_PHONE_EXISTS);
         Patient p = new Patient();
-        p.setPhone(req.getPhone());
+        p.setPhone(phone);
         p.setPassword(passwordEncoder.encode(req.getPassword()));
         p.setGender(GenderEnum.UNKNOWN.getCode());
         p.setStatus(1);
         patientMapper.insert(p);
-        stringRedisTemplate.delete(key);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
         return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
+    }
+
+    private String validatePhone(String phone) {
+        if (phone == null || phone.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, ValidationConstants.PHONE_REQUIRED_MSG);
+        }
+        String trimmed = phone.trim();
+        if (!trimmed.matches(ValidationConstants.PHONE_REGEX)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, ValidationConstants.PHONE_INVALID_MSG);
+        }
+        return trimmed;
     }
 
     @Override
@@ -77,16 +74,13 @@ public class PatientServiceImpl implements PatientService {
     }
 
     @Override
-    public LoginResponse loginByCode(LoginByCodeRequest req) {
-        String key = LOGIN_CODE_KEY + req.getPhone();
-        String storedCode = stringRedisTemplate.opsForValue().get(key);
-        if (storedCode == null || !storedCode.equals(req.getCode().trim()))
-            throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
+    public LoginResponse loginByCode(LoginByCodeRequest req, String clientIp) {
+        String phone = req == null || req.getPhone() == null ? "" : req.getPhone().trim();
+        smsCodeService.verifyCode(phone, req == null ? null : req.getCode(), clientIp);
         Patient p = patientMapper.selectOne(
-                new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, req.getPhone()));
+                new LambdaQueryWrapper<Patient>().eq(Patient::getPhone, phone));
         if (p == null) throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
         if (p.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
-        stringRedisTemplate.delete(key);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
         return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
     }

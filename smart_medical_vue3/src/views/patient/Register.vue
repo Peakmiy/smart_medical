@@ -110,18 +110,38 @@ const form = reactive({
   password: ''
 })
 
+const PHONE_REGEX = /^1[3-9]\d{9}$/
+
 const rules: FormRules = {
-  phone: [{ required: true, message: '请输入手机号', trigger: 'blur' }],
+  phone: [
+    { required: true, message: '请输入手机号', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if (!PHONE_REGEX.test((value ?? '').trim())) {
+          callback(new Error('请输入正确的手机号'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
   code: [{ required: true, message: '请输入验证码', trigger: 'blur' }],
   password: [{ required: true, message: '请设置密码', trigger: 'blur' }]
 }
 
 function sendCode() {
-  if (!form.phone.trim()) {
+  const phone = form.phone.trim()
+  if (!phone) {
     ElMessage.warning('请先输入手机号')
     return
   }
-  patientApi.sendCode(form.phone.trim()).then(() => {
+  if (!PHONE_REGEX.test(phone)) {
+    ElMessage.warning('请输入正确的手机号')
+    formRef.value?.validateField('phone').catch(() => {})
+    return
+  }
+  patientApi.sendCode(phone).then(() => {
     ElMessage.success('验证码已发送，请查看控制台')
     cooldown.value = 60
     timer = window.setInterval(() => {

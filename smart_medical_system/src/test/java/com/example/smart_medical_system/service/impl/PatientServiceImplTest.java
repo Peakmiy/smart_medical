@@ -2,28 +2,23 @@ package com.example.smart_medical_system.service.impl;
 
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
-import com.example.smart_medical_system.config.RedisContents;
 import com.example.smart_medical_system.dto.LoginByCodeRequest;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
 import com.example.smart_medical_system.dto.PatientProfileUpdateRequest;
 import com.example.smart_medical_system.dto.RegisterRequest;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.PatientMapper;
+import com.example.smart_medical_system.service.SmsCodeService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.password.PasswordEncoder;
-
-import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -34,9 +29,7 @@ class PatientServiceImplTest {
     @Mock
     private PasswordEncoder passwordEncoder;
     @Mock
-    private StringRedisTemplate stringRedisTemplate;
-    @Mock
-    private ValueOperations<String, String> valueOps;
+    private SmsCodeService smsCodeService;
 
     @InjectMocks
     private PatientServiceImpl patientService;
@@ -100,52 +93,64 @@ class PatientServiceImplTest {
     }
 
     @Test
-    void sendCode_storesCodeAndCooldownInStringRedis() {
-        String phone = "13800138000";
-        when(stringRedisTemplate.hasKey(RedisContents.LOGIN_CODE_COOL_DOWN_KEY + phone)).thenReturn(false);
-        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+    void sendCode_delegatesNormalizedPhoneAndIpToSmsCodeService() {
+        patientService.sendCode(" 13800138000 ", "127.0.0.1");
 
-        patientService.sendCode(phone);
-
-        ArgumentCaptor<String> codeCaptor = ArgumentCaptor.forClass(String.class);
-        verify(valueOps).set(eq(RedisContents.LOGIN_CODE_KEY + phone), codeCaptor.capture(), eq(Duration.ofMinutes(5)));
-        assertTrue(codeCaptor.getValue().matches("\\d{6}"));
-        verify(valueOps).set(RedisContents.LOGIN_CODE_COOL_DOWN_KEY + phone, "1", Duration.ofSeconds(60));
+        verify(smsCodeService).sendCode("13800138000", "127.0.0.1");
     }
 
     @Test
-    void sendCode_rejectsWhenCooldownActive() {
-        String phone = "13800138000";
-        when(stringRedisTemplate.hasKey(RedisContents.LOGIN_CODE_COOL_DOWN_KEY + phone)).thenReturn(true);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.sendCode(phone));
-        assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), ex.getCode());
-        verify(stringRedisTemplate, never()).opsForValue();
+    void sendCode_rejectsInvalidPhoneFormatBeforeCallingSmsCodeService() {
+        for (String invalidPhone : new String[]{"", "   ", "12345", "12800138000", "15,12345678", "138001380001"}) {
+            BusinessException ex = assertThrows(BusinessException.class, () -> patientService.sendCode(invalidPhone, "127.0.0.1"));
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        }
+        verify(smsCodeService, never()).sendCode(any(), any());
     }
 
     @Test
-    void register_rejectsWhenVerifyCodeMismatch() {
+    void sendCode_acceptsModernCarrierPrefix() {
+        patientService.sendCode("19512345678", "127.0.0.1");
+
+        verify(smsCodeService).sendCode("19512345678", "127.0.0.1");
+    }
+
+    @Test
+    void register_rejectsInvalidPhoneFormat() {
+        RegisterRequest req = new RegisterRequest();
+        req.setPhone("15,12345678");
+        req.setCode("123456");
+        req.setPassword("secret123");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.register(req, "127.0.0.1"));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        verify(smsCodeService, never()).verifyCode(any(), any(), any());
+        verify(patientMapper, never()).insert(any(Patient.class));
+    }
+
+    @Test
+    void register_rejectsWhenVerifyCodeFails() {
         RegisterRequest req = new RegisterRequest();
         req.setPhone("13800138000");
         req.setCode("111111");
         req.setPassword("secret123");
-        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
-        when(valueOps.get(RedisContents.LOGIN_CODE_KEY + "13800138000")).thenReturn("654321");
+        doThrow(new BusinessException(ErrorCode.INVALID_VERIFY_CODE))
+                .when(smsCodeService).verifyCode("13800138000", "111111", "127.0.0.1");
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.register(req));
+        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.register(req, "127.0.0.1"));
         assertEquals(ErrorCode.INVALID_VERIFY_CODE.getCode(), ex.getCode());
         verify(patientMapper, never()).insert(any(Patient.class));
     }
 
     @Test
-    void loginByCode_rejectsWhenVerifyCodeMissing() {
+    void loginByCode_rejectsWhenVerifyCodeFails() {
         LoginByCodeRequest req = new LoginByCodeRequest();
         req.setPhone("13800138000");
         req.setCode("123456");
-        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
-        when(valueOps.get(RedisContents.LOGIN_CODE_KEY + "13800138000")).thenReturn(null);
+        doThrow(new BusinessException(ErrorCode.INVALID_VERIFY_CODE))
+                .when(smsCodeService).verifyCode("13800138000", "123456", "127.0.0.1");
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.loginByCode(req));
+        BusinessException ex = assertThrows(BusinessException.class, () -> patientService.loginByCode(req, "127.0.0.1"));
         assertEquals(ErrorCode.INVALID_VERIFY_CODE.getCode(), ex.getCode());
         verify(patientMapper, never()).selectOne(any());
     }
