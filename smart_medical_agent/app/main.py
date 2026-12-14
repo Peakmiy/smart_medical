@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -18,22 +19,28 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Smart Medical Agent API",
-    description="智能导诊",
+    description="智慧医疗智能导诊 Agent 服务（仅供业务后端内网调用）",
     version="0.1.0",
     lifespan=lifespan,
 )
 
-# 1. 配置跨域资源共享 (CORS)
-# 插件开发中，由于请求来自浏览器扩展环境，必须正确配置 CORS
+# 1. 收紧跨域配置：Agent 仅面向业务后端内网调用，禁止 allow_origins=["*"] 敞口
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:8080,http://127.0.0.1:8080")
+_allowed_origins = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # 生产环境建议指定插件的 ID 或具体域名
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Internal-Token"],
 )
 
-# 2.挂载路由
+# 2. 健康检查与路由挂载
+@app.get("/health", tags=["系统"])
+async def health_check():
+    return {"status": "ok"}
+
+
 app.include_router(chat.router, prefix="/api/v1", tags=["对话"])
 
 

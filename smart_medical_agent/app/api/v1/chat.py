@@ -1,9 +1,11 @@
-from fastapi import APIRouter
-from app.models.schemas import ChatRequest
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
-from app.agents.triage_agent import stream_triage, get_history, clear_history
 
-router = APIRouter()
+from app.agents.triage_agent import clear_history, get_history, stream_triage
+from app.common.auth import verify_internal_token
+from app.models.schemas import ChatRequest
+
+router = APIRouter(dependencies=[Depends(verify_internal_token)])
 
 
 @router.post("/chat/stream")

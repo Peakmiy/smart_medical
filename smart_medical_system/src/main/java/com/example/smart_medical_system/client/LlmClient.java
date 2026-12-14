@@ -2,6 +2,7 @@ package com.example.smart_medical_system.client;
 
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.InternalAiAuthInterceptor;
 import com.example.smart_medical_system.config.LlmConfig;
 import com.example.smart_medical_system.entity.Department;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -73,8 +74,9 @@ public class LlmClient {
             String baseUrl = config.getAgent().getBaseUrl();
             String encoded = URLEncoder.encode(threadId, StandardCharsets.UTF_8);
             URL url = new URL(baseUrl + "/api/v1/chat/messages?thread_id=" + encoded);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = openConnection(url);
             conn.setRequestMethod("DELETE");
+            applyInternalAuthHeader(conn);
             conn.setConnectTimeout(3000);
             conn.setReadTimeout(5000);
             int code = conn.getResponseCode();
@@ -171,9 +173,10 @@ public class LlmClient {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(endpoint);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = openConnection(url);
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            applyInternalAuthHeader(conn);
             conn.setDoOutput(true);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(120000);
@@ -321,6 +324,17 @@ public class LlmClient {
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("Connection", "keep-alive");
+    }
+
+    protected HttpURLConnection openConnection(URL url) throws IOException {
+        return (HttpURLConnection) url.openConnection();
+    }
+
+    private void applyInternalAuthHeader(HttpURLConnection conn) {
+        String token = config.getAgent() != null ? config.getAgent().getInternalToken() : null;
+        if (token != null && !token.isBlank()) {
+            conn.setRequestProperty(InternalAiAuthInterceptor.HEADER_INTERNAL_TOKEN, token.trim());
+        }
     }
 
     private String readStream(InputStream stream) {
