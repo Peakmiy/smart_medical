@@ -67,12 +67,16 @@ sa-token:
   # 是否打印操作日志
   is-log: false
 
-# 预约订单超时自动释放配置（Redis ZSet 延时队列 + 数据库兜底扫描）
+# 预约订单超时自动释放与高并发预扣配置（Redis ZSet 延时队列 + Redis Lua 预扣 + DB 兜底）
 appointment:
-  unpaid-timeout-minutes: 1   # 超时时间
+  unpaid-timeout-minutes: 15   # 超时时间
   delay-poll-interval-ms: 5000    # Redis 延时队列轮询间隔，默认 5 秒
   db-fallback-interval-ms: 60000    # 数据库 兜底扫描时间间隔，默认 60 秒
   create-lock-ttl-seconds: 10     # 同一患者挂号防并发重复提交短锁过期时间（秒），默认 10 秒
+  stock-pre-deduct-enabled: true    # 是否开启 Redis+Lua 原子预扣（Redis 异常自动降级直连 DB）
+  stock-reconcile-interval-ms: 300000  # Redis 号源定时对账校准间隔（毫秒），默认 5 分钟
+  stock-init-lock-ttl-seconds: 5    # 排班号源懒加载回源互斥锁过期时间（秒），默认 5 秒
+  stock-ttl-hours: 24               # Redis 号源默认保底过期时间（小时），默认 24 小时
 
 # 短信验证码防爆破与限流配置
 sms:
@@ -91,4 +95,4 @@ sms:
 # 日志
 logging:
   level:
-    com.example: debug
+    com.example: info

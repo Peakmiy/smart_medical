@@ -2,6 +2,7 @@ package com.example.smart_medical_system.config;
 
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentService;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -25,6 +26,7 @@ public class AppointmentTimeoutScheduler {
 
     private final AppointmentDelayQueueService delayQueueService;
     private final AppointmentService appointmentService;
+    private final AppointmentStockService appointmentStockService;
 
     @Scheduled(fixedDelayString = "${appointment.delay-poll-interval-ms:5000}")
     public void processRedisDelayQueue() {
@@ -59,6 +61,21 @@ public class AppointmentTimeoutScheduler {
             }
         } catch (Exception e) {
             log.error("DB fallback sweep for expired appointments failed", e);
+        }
+    }
+
+    @Scheduled(
+            initialDelay = 60000,
+            fixedDelayString = "${appointment.stock-reconcile-interval-ms:300000}"
+    )
+    public void reconcileAppointmentStockCache() {
+        try {
+            int fixed = appointmentStockService.reconcileLoadedSchedules();
+            if (fixed > 0) {
+                log.warn("Reconciled {} drifted schedule stock cache(s) from DB", fixed);
+            }
+        } catch (Exception e) {
+            log.error("Schedule stock reconciliation failed", e);
         }
     }
 }

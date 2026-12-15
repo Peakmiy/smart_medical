@@ -4,6 +4,9 @@ public class RedisContents {
     public static final String DEPARTMENT_ALL_KEY = "department:all";
     public static final String SCHEDULE_DATE_PREFIX = "schedule:date:";
     public static final String SCHEDULE_DOCTOR_MONTH_PREFIX = "schedule:doctor:";
+    public static final String APPOINTMENT_STOCK_PREFIX = "appt:stock:";
+    public static final String APPOINTMENT_BOOKED_PREFIX = "appt:booked:";
+    public static final String APPOINTMENT_STOCK_INIT_LOCK_PREFIX = "lock:appt:stock:init:";
     public static final String LOGIN_CODE_KEY = "sms:code:";
     public static final String LOGIN_CODE_COOL_DOWN_KEY = "sms:cooldown:";
     public static final String SMS_VERIFY_FAIL_KEY = "sms:verify:fail:";

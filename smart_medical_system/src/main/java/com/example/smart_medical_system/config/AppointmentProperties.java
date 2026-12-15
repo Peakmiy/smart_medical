@@ -34,11 +34,39 @@ public class AppointmentProperties {
      */
     private long createLockTtlSeconds = 10;
 
+    /**
+     * 是否开启挂号号源 Redis + Lua 原子预扣（开启后先走 Redis 预扣再同步落库，Redis 异常时自动降级 DB）。
+     */
+    private boolean stockPreDeductEnabled = true;
+
+    /**
+     * Redis 预扣号源定时对账校准间隔（毫秒），默认 5 分钟。
+     */
+    private long stockReconcileIntervalMs = 300000;
+
+    /**
+     * 排班号源首次懒加载回源预热互斥锁过期时间（秒），默认 5 秒。
+     */
+    private long stockInitLockTtlSeconds = 5;
+
+    /**
+     * Redis 预扣号源与已预约集合默认保底过期时间（小时），默认 24 小时。
+     */
+    private long stockTtlHours = 24;
+
     public long getEffectiveUnpaidTimeoutMinutes() {
         return Math.max(1L, unpaidTimeoutMinutes);
     }
 
     public long getEffectiveCreateLockTtlSeconds() {
         return Math.max(3L, createLockTtlSeconds);
+    }
+
+    public long getEffectiveStockInitLockTtlSeconds() {
+        return Math.max(2L, stockInitLockTtlSeconds);
+    }
+
+    public long getEffectiveStockTtlHours() {
+        return Math.max(1L, stockTtlHours);
     }
 }

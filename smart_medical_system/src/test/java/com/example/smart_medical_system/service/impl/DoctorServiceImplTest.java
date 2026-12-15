@@ -7,6 +7,7 @@ import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,6 +34,8 @@ class DoctorServiceImplTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private ScheduleCacheService scheduleCacheService;
+    @Mock
+    private AppointmentStockService appointmentStockService;
 
     @InjectMocks
     private DoctorServiceImpl doctorService;

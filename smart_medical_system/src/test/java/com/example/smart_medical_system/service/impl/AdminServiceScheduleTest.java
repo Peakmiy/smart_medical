@@ -19,6 +19,7 @@ import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.MedicineMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -63,6 +64,8 @@ class AdminServiceScheduleTest {
     private DepartmentCacheService departmentCacheService;
     @Mock
     private ScheduleCacheService scheduleCacheService;
+    @Mock
+    private AppointmentStockService appointmentStockService;
 
     @InjectMocks
     private AdminServiceImpl adminService;
@@ -176,6 +179,7 @@ class AdminServiceScheduleTest {
 
         verify(appointmentMapper).update(isNull(), any(LambdaUpdateWrapper.class));
         verify(scheduleMapper).delete(any(LambdaQueryWrapper.class));
+        verify(appointmentStockService).evictAfterCommit(12L);
     }
 
     @Test
@@ -204,5 +208,6 @@ class AdminServiceScheduleTest {
         assertEquals(1, resp.getDeletedCount());
         assertEquals(2, resp.getSkippedCount());
         assertEquals(List.of(2L, 3L), resp.getSkippedIds());
+        verify(appointmentStockService).evictBatchAfterCommit(List.of(1L));
     }
 }

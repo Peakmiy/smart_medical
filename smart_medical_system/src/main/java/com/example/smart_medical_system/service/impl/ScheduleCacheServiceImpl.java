@@ -28,7 +28,7 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 公共排班与余号统一 Redis 缓存服务实现（Cache-Aside + 事务提交后精准失效）。
+ * 公共排班与余号统一 Redis 缓存服务实现（动静分离：静态排班 Cache-Aside + 动态余号 MGET 实时拼装）。
  */
 @Slf4j
 @Service
@@ -111,6 +111,7 @@ public class ScheduleCacheServiceImpl implements ScheduleCacheService {
                 result.addAll(dayList);
             }
         }
+        overlayRealtimeStock(result);
         return result;
     }
 
@@ -123,7 +124,9 @@ public class ScheduleCacheServiceImpl implements ScheduleCacheService {
         try {
             String json = stringRedisTemplate.opsForValue().get(key);
             if (json != null && !json.isBlank()) {
-                return objectMapper.readValue(json, SCHEDULE_LIST_TYPE);
+                List<Schedule> cached = objectMapper.readValue(json, SCHEDULE_LIST_TYPE);
+                overlayRealtimeStock(cached);
+                return cached;
             }
         } catch (Exception e) {
             log.warn("读取医生月排班 Redis 缓存失败，将降级查询数据库: doctorId={}, month={}, err={}",
@@ -141,6 +144,7 @@ public class ScheduleCacheServiceImpl implements ScheduleCacheService {
                         .orderByAsc(Schedule::getPeriod));
 
         writeCacheSafely(key, schedules);
+        overlayRealtimeStock(schedules);
         return schedules;
     }
 
@@ -209,6 +213,48 @@ public class ScheduleCacheServiceImpl implements ScheduleCacheService {
             stringRedisTemplate.delete(keys);
         } catch (Exception e) {
             log.warn("清理排班 Redis 缓存失败: keys={}, err={}", keys, e.getMessage());
+        }
+    }
+
+    private void overlayRealtimeStock(List<Schedule> schedules) {
+        if (schedules == null || schedules.isEmpty()) {
+            return;
+        }
+        List<Schedule> targets = new ArrayList<>();
+        List<String> stockKeys = new ArrayList<>();
+        for (Schedule s : schedules) {
+            if (s != null && s.getId() != null && Integer.valueOf(1).equals(s.getStatus()) && s.getMaxPatients() != null) {
+                targets.add(s);
+                stockKeys.add(RedisContents.APPOINTMENT_STOCK_PREFIX + s.getId());
+            }
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        List<String> stockValues;
+        try {
+            stockValues = stringRedisTemplate.opsForValue().multiGet(stockKeys);
+        } catch (Exception e) {
+            log.debug("批量读取 Redis 实时余号失败，回退使用静态排班快照: size={}, err={}", targets.size(), e.getMessage());
+            return;
+        }
+        if (stockValues == null || stockValues.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < targets.size() && i < stockValues.size(); i++) {
+            String raw = stockValues.get(i);
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            try {
+                int remaining = Integer.parseInt(raw.trim());
+                Schedule s = targets.get(i);
+                int maxPatients = s.getMaxPatients();
+                int reserved = Math.max(0, Math.min(maxPatients, maxPatients - remaining));
+                s.setReservedCount(reserved);
+            } catch (NumberFormatException ignored) {
+                // 忽略异常值，保留静态快照
+            }
         }
     }
 

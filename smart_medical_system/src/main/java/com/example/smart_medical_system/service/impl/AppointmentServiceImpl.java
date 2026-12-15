@@ -27,6 +27,7 @@ import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
 import com.example.smart_medical_system.service.AppointmentService;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
@@ -62,20 +63,65 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentDelayQueueService delayQueueService;
     private final AppointmentLockService appointmentLockService;
+    private final AppointmentStockService appointmentStockService;
     private final RealtimeNotificationService realtimeNotificationService;
     private final AppointmentProperties appointmentProperties;
     private final PlatformTransactionManager transactionManager;
 
     @Override
     public Appointment create(Long patientId, AppointmentCreateRequest req) {
+        AppointmentStockService.PreDeductStatus preDeduct =
+                appointmentStockService.tryPreDeduct(patientId, req.getScheduleId());
+
+        if (preDeduct == AppointmentStockService.PreDeductStatus.OUT_OF_STOCK) {
+            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "该时段号源已满");
+        }
+        if (preDeduct == AppointmentStockService.PreDeductStatus.ALREADY_BOOKED) {
+            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您已预约该时段，请勿重复挂号");
+        }
+        if (preDeduct == AppointmentStockService.PreDeductStatus.SUCCESS) {
+            return createWithPreDeductedStock(patientId, req);
+        }
+        // Redis 不可用或预扣开关关闭时，自动降级走原「分布式短锁 + DB 原子扣减」链路
+        return createWithDbFallback(patientId, req);
+    }
+
+    private Appointment createWithPreDeductedStock(Long patientId, AppointmentCreateRequest req) {
+        Appointment appt;
+        try {
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+            appt = tx.execute(status -> doCreateAppointment(patientId, req));
+        } catch (DuplicateKeyException e) {
+            // 数据库已存在有效预约：仅归还多扣的 stock，保留 booked 集合中的 patientId
+            log.warn("Duplicate active appointment blocked by DB unique index after pre-deduct | patientId={} | scheduleId={}",
+                    patientId, req.getScheduleId());
+            appointmentStockService.rollbackStock(req.getScheduleId(), patientId, false);
+            throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您已预约该时段，请勿重复挂号");
+        } catch (BusinessException e) {
+            handlePreDeductBusinessFailure(req.getScheduleId(), patientId, e);
+            throw e;
+        } catch (RuntimeException e) {
+            appointmentStockService.rollbackStock(req.getScheduleId(), patientId, true);
+            throw e;
+        }
+
+        // 预扣模式下实时余号已由 Redis appt:stock 反映，无需淘汰静态排班大缓存
+        if (appt != null) {
+            afterAppointmentCreated(appt, false);
+        }
+        return appt;
+    }
+
+    private Appointment createWithDbFallback(Long patientId, AppointmentCreateRequest req) {
         // 锁包裹在数据库事务外层：保证前一个请求事务完全 commit 后才释放锁，避免读到未提交状态导致重复挂号
         AppointmentLockService.LockHandle lock = appointmentLockService.tryLockCreate(patientId, req.getScheduleId());
         if (!lock.acquired()) {
             throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您的挂号请求正在处理中，请勿重复提交");
         }
+        Appointment appt;
         try {
             TransactionTemplate tx = new TransactionTemplate(transactionManager);
-            return tx.execute(status -> doCreateAppointment(patientId, req));
+            appt = tx.execute(status -> doCreateAppointment(patientId, req));
         } catch (DuplicateKeyException e) {
             // 数据库唯一索引 uk_patient_schedule_active 终极兜底（例如 Redis 锁降级场景下的并发穿透）
             log.warn("Duplicate active appointment blocked by DB unique index | patientId={} | scheduleId={}",
@@ -83,6 +129,25 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "您已预约该时段，请勿重复挂号");
         } finally {
             appointmentLockService.unlock(lock);
+        }
+
+        // 降级直连 DB 模式未更新 Redis stock，需在事务提交且释放防重锁后失效静态排班缓存
+        if (appt != null) {
+            afterAppointmentCreated(appt, true);
+        }
+        return appt;
+    }
+
+    private void handlePreDeductBusinessFailure(Long scheduleId, Long patientId, BusinessException e) {
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        if (msg.contains("请勿重复挂号")) {
+            // DB 中已有有效预约，归还库存但保留已预约集合中的患者记录
+            appointmentStockService.rollbackStock(scheduleId, patientId, false);
+        } else if (msg.contains("号源已满") || msg.contains("号源不可用") || msg.contains("已停诊")) {
+            // 说明 Redis 库存与 DB 存在漂移或排班刚停诊，直接以 DB 为准校准/清理，不把漂移库存加回
+            appointmentStockService.syncSchedule(scheduleId);
+        } else {
+            appointmentStockService.rollbackStock(scheduleId, patientId, true);
         }
     }
 
@@ -129,11 +194,30 @@ public class AppointmentServiceImpl implements AppointmentService {
         appt.setCreateTime(now);
         appt.setUpdateTime(now);
         appointmentMapper.insert(appt);
-        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
-        delayQueueService.enqueue(appt.getId(), now.plusMinutes(appointmentProperties.getEffectiveUnpaidTimeoutMinutes()));
-        realtimeNotificationService.notifyDoctorAppointmentCreated(appt);
-
         return appt;
+    }
+
+    private void afterAppointmentCreated(Appointment appt, boolean evictScheduleCache) {
+        if (evictScheduleCache) {
+            try {
+                scheduleCacheService.evict(appt.getDoctorId(), appt.getAppointmentDate());
+            } catch (Exception e) {
+                log.warn("Post-create schedule cache evict failed | appointmentId={} | err={}", appt.getId(), e.getMessage());
+            }
+        }
+        try {
+            LocalDateTime expireAt = resolvePayExpireTime(appt);
+            if (expireAt != null) {
+                delayQueueService.enqueue(appt.getId(), expireAt);
+            }
+        } catch (Exception e) {
+            log.warn("Post-create delay queue enqueue failed | appointmentId={} | err={}", appt.getId(), e.getMessage());
+        }
+        try {
+            realtimeNotificationService.notifyDoctorAppointmentCreated(appt);
+        } catch (Exception e) {
+            log.warn("Post-create doctor notification failed | appointmentId={} | err={}", appt.getId(), e.getMessage());
+        }
     }
 
     @Override
@@ -426,7 +510,10 @@ public class AppointmentServiceImpl implements AppointmentService {
                     .eq(Schedule::getId, appt.getScheduleId())
                     .gt(Schedule::getReservedCount, 0)
                     .setSql("reserved_count = reserved_count - 1, update_time = NOW()"));
-            scheduleCacheService.evict(appt.getDoctorId(), appt.getAppointmentDate());
+            appointmentStockService.releaseAfterCommit(
+                    appt.getScheduleId(),
+                    appt.getPatientId(),
+                    () -> scheduleCacheService.evict(appt.getDoctorId(), appt.getAppointmentDate()));
         }
     }
 

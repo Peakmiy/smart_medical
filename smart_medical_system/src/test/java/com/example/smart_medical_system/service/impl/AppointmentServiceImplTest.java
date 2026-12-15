@@ -21,6 +21,7 @@ import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -68,6 +69,8 @@ class AppointmentServiceImplTest {
     @Mock
     private AppointmentLockService appointmentLockService;
     @Mock
+    private AppointmentStockService appointmentStockService;
+    @Mock
     private RealtimeNotificationService realtimeNotificationService;
     @Mock
     private PlatformTransactionManager transactionManager;
@@ -98,10 +101,21 @@ class AppointmentServiceImplTest {
                 scheduleCacheService,
                 delayQueueService,
                 appointmentLockService,
+                appointmentStockService,
                 realtimeNotificationService,
                 appointmentProperties,
                 transactionManager
         );
+        // 默认放行降级分支，预扣分支用例单独显式配置
+        lenient().when(appointmentStockService.tryPreDeduct(any(), any()))
+                .thenReturn(AppointmentStockService.PreDeductStatus.DEGRADED);
+        lenient().doAnswer(inv -> {
+            Runnable onCold = inv.getArgument(2);
+            if (onCold != null) {
+                onCold.run();
+            }
+            return null;
+        }).when(appointmentStockService).releaseAfterCommit(any(), any(), any());
     }
 
     @Test
@@ -138,14 +152,180 @@ class AppointmentServiceImplTest {
 
         assertEquals(301L, created.getId());
         assertEquals("UNPAID", created.getStatus());
-        verify(scheduleCacheService).evict(7L, schedule.getScheduleDate());
-        verify(delayQueueService).enqueue(eq(301L), any(LocalDateTime.class));
-
-        // 验证锁在事务提交之后才释放
-        InOrder order = inOrder(appointmentLockService, transactionManager);
+        // 验证顺序：加锁 -> 事务提交 -> 解锁 -> 外部副作用（缓存失效/延时队列/实时通知）
+        InOrder order = inOrder(
+                appointmentLockService,
+                transactionManager,
+                scheduleCacheService,
+                delayQueueService,
+                realtimeNotificationService);
         order.verify(appointmentLockService).tryLockCreate(9L, 50L);
         order.verify(transactionManager).commit(txStatus);
         order.verify(appointmentLockService).unlock(handle);
+        order.verify(scheduleCacheService).evict(7L, schedule.getScheduleDate());
+        order.verify(delayQueueService).enqueue(eq(301L), any(LocalDateTime.class));
+        order.verify(realtimeNotificationService).notifyDoctorAppointmentCreated(created);
+    }
+
+    @Test
+    void create_returnsCommittedAppointmentEvenWhenPostCommitSideEffectFails() {
+        AppointmentLockService.LockHandle handle = AppointmentLockService.LockHandle.acquired("lock:appt:create:9:50", "tok-3");
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        Schedule schedule = new Schedule();
+        schedule.setId(50L);
+        schedule.setDoctorId(7L);
+        schedule.setScheduleDate(LocalDate.now().plusDays(1));
+        schedule.setPeriod("AM");
+        schedule.setStatus(1);
+
+        Doctor doctor = new Doctor();
+        doctor.setId(7L);
+        doctor.setStatus(1);
+
+        when(appointmentLockService.tryLockCreate(9L, 50L)).thenReturn(handle);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
+        when(scheduleMapper.selectById(50L)).thenReturn(schedule);
+        when(doctorMapper.selectById(7L)).thenReturn(doctor);
+        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        doAnswer(inv -> {
+            Appointment a = inv.getArgument(0);
+            a.setId(302L);
+            return 1;
+        }).when(appointmentMapper).insert(any(Appointment.class));
+        doThrow(new RuntimeException("redis timeout"))
+                .when(scheduleCacheService).evict(7L, schedule.getScheduleDate());
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        Appointment created = appointmentService.create(9L, req);
+
+        assertEquals(302L, created.getId());
+        verify(transactionManager).commit(txStatus);
+        verify(appointmentLockService).unlock(handle);
+        verify(delayQueueService).enqueue(eq(302L), any(LocalDateTime.class));
+        verify(realtimeNotificationService).notifyDoctorAppointmentCreated(created);
+    }
+
+    @Test
+    void create_preDeductSuccessSkipsLockAndEvictWhilePersistingSynchronously() {
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        Schedule schedule = new Schedule();
+        schedule.setId(50L);
+        schedule.setDoctorId(7L);
+        schedule.setScheduleDate(LocalDate.now().plusDays(1));
+        schedule.setPeriod("AM");
+        schedule.setStatus(1);
+
+        Doctor doctor = new Doctor();
+        doctor.setId(7L);
+        doctor.setStatus(1);
+
+        when(appointmentStockService.tryPreDeduct(9L, 50L))
+                .thenReturn(AppointmentStockService.PreDeductStatus.SUCCESS);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
+        when(scheduleMapper.selectById(50L)).thenReturn(schedule);
+        when(doctorMapper.selectById(7L)).thenReturn(doctor);
+        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        doAnswer(inv -> {
+            Appointment a = inv.getArgument(0);
+            a.setId(305L);
+            return 1;
+        }).when(appointmentMapper).insert(any(Appointment.class));
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        Appointment created = appointmentService.create(9L, req);
+
+        assertEquals(305L, created.getId());
+        // 预扣成功模式不再获取挂号防重短锁，也不淘汰排班静态大缓存（余号由 MGET appt:stock 实时拼装）
+        verify(appointmentLockService, never()).tryLockCreate(any(), any());
+        verify(scheduleCacheService, never()).evict(any(), any());
+        verify(delayQueueService).enqueue(eq(305L), any(LocalDateTime.class));
+        verify(realtimeNotificationService).notifyDoctorAppointmentCreated(created);
+    }
+
+    @Test
+    void create_preDeductOutOfStockAndAlreadyBookedFailFastWithoutDbAccess() {
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        when(appointmentStockService.tryPreDeduct(9L, 50L))
+                .thenReturn(AppointmentStockService.PreDeductStatus.OUT_OF_STOCK);
+        BusinessException outOfStock = assertThrows(BusinessException.class, () -> appointmentService.create(9L, req));
+        assertEquals(ErrorCode.APPOINTMENT_CONFLICT.getCode(), outOfStock.getCode());
+        assertTrue(outOfStock.getMessage().contains("号源已满"));
+
+        when(appointmentStockService.tryPreDeduct(9L, 50L))
+                .thenReturn(AppointmentStockService.PreDeductStatus.ALREADY_BOOKED);
+        BusinessException dup = assertThrows(BusinessException.class, () -> appointmentService.create(9L, req));
+        assertEquals(ErrorCode.APPOINTMENT_CONFLICT.getCode(), dup.getCode());
+        assertTrue(dup.getMessage().contains("请勿重复挂号"));
+
+        verify(scheduleMapper, never()).selectById(any());
+        verify(transactionManager, never()).getTransaction(any());
+    }
+
+    @Test
+    void create_preDeductDuplicateKeyRestoresStockOnlyAndKeepsBookedMember() {
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        Schedule schedule = new Schedule();
+        schedule.setId(50L);
+        schedule.setDoctorId(7L);
+        schedule.setScheduleDate(LocalDate.now().plusDays(1));
+        schedule.setPeriod("AM");
+        schedule.setStatus(1);
+        Doctor doctor = new Doctor();
+        doctor.setId(7L);
+        doctor.setStatus(1);
+
+        when(appointmentStockService.tryPreDeduct(9L, 50L))
+                .thenReturn(AppointmentStockService.PreDeductStatus.SUCCESS);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
+        when(scheduleMapper.selectById(50L)).thenReturn(schedule);
+        when(doctorMapper.selectById(7L)).thenReturn(doctor);
+        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(appointmentMapper.insert(any(Appointment.class)))
+                .thenThrow(new DuplicateKeyException("Duplicate entry"));
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        assertThrows(BusinessException.class, () -> appointmentService.create(9L, req));
+        verify(appointmentStockService).rollbackStock(50L, 9L, false);
+    }
+
+    @Test
+    void create_preDeductDbFullTriggersSyncScheduleInsteadOfIncrementingDriftedStock() {
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        Schedule schedule = new Schedule();
+        schedule.setId(50L);
+        schedule.setDoctorId(7L);
+        schedule.setScheduleDate(LocalDate.now().plusDays(1));
+        schedule.setPeriod("AM");
+        schedule.setStatus(1);
+        Doctor doctor = new Doctor();
+        doctor.setId(7L);
+        doctor.setStatus(1);
+
+        when(appointmentStockService.tryPreDeduct(9L, 50L))
+                .thenReturn(AppointmentStockService.PreDeductStatus.SUCCESS);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
+        when(scheduleMapper.selectById(50L)).thenReturn(schedule);
+        when(doctorMapper.selectById(7L)).thenReturn(doctor);
+        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(0);
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(50L);
+
+        assertThrows(BusinessException.class, () -> appointmentService.create(9L, req));
+        verify(appointmentStockService).syncSchedule(50L);
+        verify(appointmentStockService, never()).rollbackStock(any(), any(), anyBoolean());
     }
 
     @Test
@@ -195,6 +375,9 @@ class AppointmentServiceImplTest {
         assertTrue(ex.getMessage().contains("请勿重复挂号"));
         verify(transactionManager).rollback(txStatus);
         verify(appointmentLockService).unlock(handle);
+        verify(scheduleCacheService, never()).evict(any(), any());
+        verify(delayQueueService, never()).enqueue(any(), any());
+        verify(realtimeNotificationService, never()).notifyDoctorAppointmentCreated(any());
     }
 
     @Test

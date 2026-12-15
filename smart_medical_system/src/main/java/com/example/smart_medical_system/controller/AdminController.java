@@ -6,6 +6,7 @@ import com.example.smart_medical_system.entity.*;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AdminService;
 import com.example.smart_medical_system.service.AdminStatisticsService;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DoctorService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import jakarta.validation.Valid;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -26,6 +28,7 @@ public class AdminController {
     private final DoctorService doctorService;
     private final ScheduleMapper scheduleMapper;
     private final ScheduleCacheService scheduleCacheService;
+    private final AppointmentStockService appointmentStockService;
 
     @PostMapping("/login")
     public Result<?> login(@Valid @RequestBody AdminLoginRequest req) {
@@ -132,6 +135,7 @@ public class AdminController {
     public Result<?> addSchedule(@RequestBody Schedule schedule) {
         scheduleMapper.insert(schedule);
         scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
+        appointmentStockService.syncAfterCommit(schedule.getId());
         return Result.ok(schedule);
     }
 
@@ -144,7 +148,18 @@ public class AdminController {
         if (before != null) affected.add(before);
         affected.add(schedule);
         scheduleCacheService.evictBatch(affected);
+        appointmentStockService.syncAfterCommit(id);
         return Result.ok();
+    }
+
+    @PostMapping("/schedules/stock/sync")
+    public Result<?> syncScheduleStock(@RequestParam(required = false) Long scheduleId) {
+        if (scheduleId != null) {
+            boolean synced = appointmentStockService.syncSchedule(scheduleId);
+            return Result.ok(Map.of("scheduleId", scheduleId, "synced", synced, "syncedCount", synced ? 1 : 0));
+        }
+        int syncedCount = appointmentStockService.syncAllActiveSchedules();
+        return Result.ok(Map.of("syncedCount", syncedCount));
     }
 
     @DeleteMapping("/schedules/{id}")

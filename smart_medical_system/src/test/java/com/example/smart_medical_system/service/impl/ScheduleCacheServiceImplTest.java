@@ -151,6 +151,40 @@ class ScheduleCacheServiceImplTest {
     }
 
     @Test
+    void getSchedulesByDateRange_overlaysRealtimeStockFromRedisAndPreservesColdSchedule() throws Exception {
+        LocalDate d1 = LocalDate.of(2026, 12, 12);
+        Schedule hot = schedule(1L, 10L, d1, "AM", 20, 4, 1);
+        Schedule cold = schedule(2L, 11L, d1, "PM", 20, 6, 1);
+        String json = objectMapper.writeValueAsString(List.of(hot, cold));
+
+        when(valueOps.multiGet(List.of("schedule:date:2026-12-12"))).thenReturn(List.of(json));
+        // 热排班剩余 11（已预约 20 - 11 = 9），冷排班未预热返回 null（保持静态快照 6）
+        when(valueOps.multiGet(List.of("appt:stock:1", "appt:stock:2")))
+                .thenReturn(Arrays.asList("11", null));
+
+        List<Schedule> result = cacheService.getSchedulesByDateRange(d1, d1);
+
+        assertEquals(2, result.size());
+        assertEquals(9, result.get(0).getReservedCount());
+        assertEquals(6, result.get(1).getReservedCount());
+    }
+
+    @Test
+    void getDoctorMonthSchedules_overlaysRealtimeStockOnCacheHit() throws Exception {
+        YearMonth ym = YearMonth.of(2026, 12);
+        Schedule hot = schedule(10L, 7L, LocalDate.of(2026, 12, 15), "AM", 20, 2, 1);
+        when(valueOps.get("schedule:doctor:7:2026-12"))
+                .thenReturn(objectMapper.writeValueAsString(List.of(hot)));
+        when(valueOps.multiGet(List.of("appt:stock:10"))).thenReturn(List.of("0"));
+
+        List<Schedule> result = cacheService.getDoctorMonthSchedules(7L, ym);
+
+        assertEquals(1, result.size());
+        assertEquals(20, result.get(0).getReservedCount());
+        verify(scheduleMapper, never()).selectList(any());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void evict_outsideTransactionDeletesBothKeysImmediately() {
         cacheService.evict(7L, LocalDate.of(2026, 12, 12));

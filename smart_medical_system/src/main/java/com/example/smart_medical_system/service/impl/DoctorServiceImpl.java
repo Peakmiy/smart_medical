@@ -19,6 +19,7 @@ import com.example.smart_medical_system.enums.PeriodEnum;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DoctorService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +43,7 @@ public class DoctorServiceImpl implements DoctorService {
     private final AppointmentMapper appointmentMapper;
     private final PasswordEncoder passwordEncoder;
     private final ScheduleCacheService scheduleCacheService;
+    private final AppointmentStockService appointmentStockService;
 
     @Override
     public LoginResponse login(DoctorLoginRequest req) {
@@ -146,6 +148,7 @@ public class DoctorServiceImpl implements DoctorService {
         s.setStatus(1);
         scheduleMapper.insert(s);
         scheduleCacheService.evict(doctorId, date);
+        appointmentStockService.syncAfterCommit(s.getId());
         return s;
     }
 

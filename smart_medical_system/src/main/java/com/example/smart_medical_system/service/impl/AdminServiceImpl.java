@@ -27,6 +27,7 @@ import com.example.smart_medical_system.mapper.MedicineMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AdminService;
+import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +58,7 @@ public class AdminServiceImpl implements AdminService {
     private final PasswordEncoder passwordEncoder;
     private final DepartmentCacheService departmentCacheService;
     private final ScheduleCacheService scheduleCacheService;
+    private final AppointmentStockService appointmentStockService;
 
     private void evictDepartmentCache() {
         departmentCacheService.evict();
@@ -268,6 +270,7 @@ public class AdminServiceImpl implements AdminService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "该排班存在有效预约记录，无法删除");
         }
         scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
+        appointmentStockService.evictAfterCommit(id);
     }
 
     @Override
@@ -304,6 +307,8 @@ public class AdminServiceImpl implements AdminService {
             }
         }
         scheduleCacheService.evictBatch(deletedSchedules);
+        appointmentStockService.evictBatchAfterCommit(
+                deletedSchedules.stream().map(Schedule::getId).filter(Objects::nonNull).collect(Collectors.toList()));
         return new BatchDeleteScheduleResponse(deletedCount, skippedIds.size(), skippedIds);
     }
 
