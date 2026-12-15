@@ -99,6 +99,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/api/departments/**",
                         "/api/doctors/**",
                         "/api/schedules/**",
+                        "/api/appointments/config",
                         "/api/internal/ai/**"
                 );
     }

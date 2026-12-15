@@ -69,24 +69,24 @@ sa-token:
 
 # 预约订单超时自动释放配置（Redis ZSet 延时队列 + 数据库兜底扫描）
 appointment:
-  unpaid-timeout-minutes: 15
-  delay-poll-interval-ms: 5000
-  db-fallback-interval-ms: 60000
-  create-lock-ttl-seconds: 10
+  unpaid-timeout-minutes: 1   # 超时时间
+  delay-poll-interval-ms: 5000    # Redis 延时队列轮询间隔，默认 5 秒
+  db-fallback-interval-ms: 60000    # 数据库 兜底扫描时间间隔，默认 60 秒
+  create-lock-ttl-seconds: 10     # 同一患者挂号防并发重复提交短锁过期时间（秒），默认 10 秒
 
 # 短信验证码防爆破与限流配置
 sms:
   code:
-    code-ttl-seconds: 300
-    send-cooldown-seconds: 60
-    max-verify-attempts: 5
-    verify-phone-window-seconds: 900
-    verify-phone-max-requests: 10
-    verify-ip-window-seconds: 60
-    verify-ip-max-requests: 20
-    send-phone-daily-max: 10
-    send-ip-window-seconds: 60
-    send-ip-max-requests: 10
+    code-ttl-seconds: 300     # 验证码有效期（秒），默认 5 分钟
+    send-cooldown-seconds: 60   # 同一手机号发送冷却（秒），默认 60 秒
+    max-verify-attempts: 5    # 单条验证码最大允许错误尝试次数，达到上限立即作废，默认 5 次
+    verify-phone-window-seconds: 900    # 单手机号校验限流窗口（秒），默认 15 分钟
+    verify-phone-max-requests: 10     # 单手机号校验限流窗口内最大请求次数，默认 10 次
+    verify-ip-window-seconds: 60      # 单 IP 校验限流窗口（秒），默认 60 秒
+    verify-ip-max-requests: 20      # 单 IP 校验限流窗口内最大请求次数，默认 20 次
+    send-phone-daily-max: 10        # 单手机号每日最大发送次数（24 小时窗口），默认 10 次
+    send-ip-window-seconds: 60      # 单 IP 发码限流窗口（秒），默认 60 秒
+    send-ip-max-requests: 10      # 单 IP 发码限流窗口内最大请求次数，默认 10 次
 
 # 日志
 logging:

@@ -417,7 +417,7 @@
           <div class="slots-notice">
             <el-icon><InfoFilled /></el-icon>
             <span>
-              提交预约后将为您锁定号源 <strong>15 分钟</strong>，超时未支付将自动释放；完成支付且医生接诊后即可进入在线问诊。
+              提交预约后将为您锁定号源 <strong>{{ unpaidTimeoutMinutes }} 分钟</strong>，超时未支付将自动释放；完成支付且医生接诊后即可进入在线问诊。
             </span>
           </div>
         </aside>
@@ -465,7 +465,7 @@
         </div>
         <div class="confirm-note">
           <el-icon><Clock /></el-icon>
-          <span>提交后将为您锁定号源，请在 <strong>15 分钟</strong> 内完成支付，超时将自动取消并释放号源。</span>
+          <span>提交后将为您锁定号源，请在 <strong>{{ unpaidTimeoutMinutes }} 分钟</strong> 内完成支付，超时将自动取消并释放号源。</span>
         </div>
       </div>
 
@@ -476,7 +476,7 @@
             <el-icon :size="28"><CircleCheckFilled /></el-icon>
           </div>
           <h4>{{ isPayingExisting ? '待支付预约单' : '预约成功，号源已锁定' }}</h4>
-          <p>预约单号 #{{ activeAppointment.id }} · 请在 15 分钟内完成在线支付</p>
+          <p>预约单号 #{{ activeAppointment.id }} · 请在 {{ unpaidTimeoutMinutes }} 分钟内完成在线支付</p>
         </div>
 
         <div class="result-mini-summary">
@@ -623,6 +623,7 @@ const selectedSchedule = ref<DoctorScheduleItem | null>(null)
 const activeAppointment = ref<PatientAppointmentSummary | null>(null)
 const submitting = ref(false)
 const paying = ref(false)
+const unpaidTimeoutMinutes = ref(15)
 
 let activeLoadToken = 0
 
@@ -974,7 +975,7 @@ async function submitAppointment() {
     }
     isPayingExisting.value = false
     dialogStep.value = 'created'
-    ElMessage.success('预约成功，请在 15 分钟内完成支付')
+    ElMessage.success(`预约成功，请在 ${unpaidTimeoutMinutes.value} 分钟内完成支付`)
     await refreshCurrentViewAfterMutation(selectedSchedule.value.scheduleDate)
   } catch (e: any) {
     showApiError(e, '预约失败')
@@ -1033,12 +1034,18 @@ async function initPage() {
   doctorActiveAppointments.value = []
 
   try {
-    const [docRes, schedRes, deptsRes] = await Promise.all([
+    const [docRes, schedRes, deptsRes, configRes] = await Promise.all([
       patientApi.getDoctorDetail(id),
       patientApi.getDoctorSchedules(id, baseMonth),
       patientApi.getDepartments().catch(() => null),
+      patientApi.getAppointmentConfig().catch(() => null),
       loadPatientDoctorAppointments(id)
     ])
+
+    const timeoutMinutes = Number(configRes?.data?.unpaidTimeoutMinutes)
+    if (Number.isFinite(timeoutMinutes) && timeoutMinutes >= 1) {
+      unpaidTimeoutMinutes.value = timeoutMinutes
+    }
 
     doctor.value = docRes.data
     const firstMonthList: DoctorScheduleItem[] = Array.isArray(schedRes.data) ? schedRes.data : []

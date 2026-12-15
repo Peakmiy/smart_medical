@@ -1,6 +1,7 @@
 package com.example.smart_medical_system.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.example.smart_medical_system.dto.AppointmentConfigVO;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.dto.AppointmentVO;
 import com.example.smart_medical_system.entity.Appointment;
@@ -38,4 +39,9 @@ public interface AppointmentService {
      * 数据库兜底扫描并取消所有超时未支付预约单，返回本次实际释放数量。
      */
     int cancelExpiredInDatabase();
+
+    /**
+     * 获取预约公开配置（未支付超时分钟数等）。
+     */
+    AppointmentConfigVO getConfig();
 }

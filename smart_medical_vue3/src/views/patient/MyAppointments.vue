@@ -152,6 +152,7 @@ const pageSize = ref(6)
 const total = ref(0)
 const loading = ref(false)
 const nowMs = ref(Date.now())
+const unpaidTimeoutMinutes = ref(15)
 let countdownTimer: number | null = null
 let expiredRefreshTimer: number | null = null
 const refreshedExpiredIds = new Set<number>()
@@ -195,7 +196,7 @@ function parseExpireMs(a: any): number | null {
   }
   if (a?.createTime) {
     const created = new Date(a.createTime).getTime()
-    if (!Number.isNaN(created)) return created + 15 * 60 * 1000
+    if (!Number.isNaN(created)) return created + unpaidTimeoutMinutes.value * 60 * 1000
   }
   return null
 }
@@ -318,7 +319,20 @@ const handleVisibilityChange = () => {
   if (!document.hidden) load(true)
 }
 
+async function loadAppointmentConfig() {
+  try {
+    const res = await patientApi.getAppointmentConfig()
+    const mins = Number(res?.data?.unpaidTimeoutMinutes)
+    if (Number.isFinite(mins) && mins >= 1) {
+      unpaidTimeoutMinutes.value = mins
+    }
+  } catch {
+    // 忽略配置拉取失败，保留默认值 15
+  }
+}
+
 onMounted(() => {
+  loadAppointmentConfig()
   load()
   unsubscribe = subscribeNotifications('PATIENT', evt => {
     if (

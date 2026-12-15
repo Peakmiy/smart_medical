@@ -7,6 +7,7 @@ import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.dto.AppointmentConfigVO;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.dto.AppointmentVO;
 import com.example.smart_medical_system.entity.Appointment;
@@ -380,6 +381,11 @@ public class AppointmentServiceImpl implements AppointmentService {
             }
         }
         return cancelledCount;
+    }
+
+    @Override
+    public AppointmentConfigVO getConfig() {
+        return new AppointmentConfigVO(appointmentProperties.getEffectiveUnpaidTimeoutMinutes());
     }
 
     private boolean doCancelIfExpired(Long appointmentId) {

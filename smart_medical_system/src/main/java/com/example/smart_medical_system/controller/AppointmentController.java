@@ -2,6 +2,7 @@ package com.example.smart_medical_system.controller;
 
 import com.example.smart_medical_system.common.Result;
 import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.dto.AppointmentConfigVO;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.service.AppointmentService;
 import jakarta.validation.Valid;
@@ -12,6 +13,11 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class AppointmentController {
     private final AppointmentService appointmentService;
+
+    @GetMapping("/api/appointments/config")
+    public Result<AppointmentConfigVO> getConfig() {
+        return Result.ok(appointmentService.getConfig());
+    }
 
     @PostMapping("/api/appointments")
     public Result<?> create(@Valid @RequestBody AppointmentCreateRequest req) {

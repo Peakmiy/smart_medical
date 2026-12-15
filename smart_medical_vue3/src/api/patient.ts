@@ -16,6 +16,7 @@ export const patientApi = {
   getDoctorDetail: (id: number) => api.get(`/doctors/${id}`),
   getDoctorSchedules: (id: number, month?: string) => api.get(`/doctors/${id}/schedules`, { params: { month } }),
   searchDoctors: (keyword: string) => api.get('/doctors/search', { params: { keyword } }),
+  getAppointmentConfig: () => api.get('/appointments/config'),
   createAppointment: (data: any) => api.post('/appointments', data),
   getAppointments: (params?: any) => api.get('/appointments', { params }),
   getAppointment: (id: number) => api.get(`/appointments/${id}`),

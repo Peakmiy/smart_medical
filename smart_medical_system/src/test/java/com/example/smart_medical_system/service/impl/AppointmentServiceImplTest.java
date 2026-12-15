@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AppointmentProperties;
+import com.example.smart_medical_system.dto.AppointmentConfigVO;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Doctor;
@@ -362,5 +363,15 @@ class AppointmentServiceImplTest {
         assertEquals("患者 #3", res.getRecords().get(2).getPatientName());
         assertNull(res.getRecords().get(2).getPatientGender());
         assertNull(res.getRecords().get(2).getPatientAge());
+    }
+
+    @Test
+    void getConfig_returnsEffectiveUnpaidTimeoutMinutes() {
+        appointmentProperties.setUnpaidTimeoutMinutes(1);
+        AppointmentConfigVO config = appointmentService.getConfig();
+        assertEquals(1L, config.getUnpaidTimeoutMinutes());
+
+        appointmentProperties.setUnpaidTimeoutMinutes(0);
+        assertEquals(1L, appointmentService.getConfig().getUnpaidTimeoutMinutes());
     }
 }
