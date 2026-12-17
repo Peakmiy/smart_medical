@@ -7,37 +7,136 @@ import com.example.smart_medical_system.config.LlmConfig;
 import com.example.smart_medical_system.entity.Department;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.netty.channel.ChannelOption;
+import io.netty.handler.timeout.ReadTimeoutHandler;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.ExchangeStrategies;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.util.UriComponentsBuilder;
+import reactor.core.Disposable;
+import reactor.core.Exceptions;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
 
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.io.PrintWriter;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 @Slf4j
 @Component
 public class LlmClient {
 
+    private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
+            new ParameterizedTypeReference<>() {};
+    private static final MediaType TEXT_PLAIN_UTF8 = new MediaType("text", "plain", StandardCharsets.UTF_8);
+
     private final LlmConfig config;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final WebClient webClient;
+    private final Scheduler deliveryScheduler;
 
+    @Autowired
     public LlmClient(LlmConfig config) {
-        this.config = config;
+        this(config, buildWebClient(config), Schedulers.boundedElastic());
     }
+
+    /** 供单元测试注入自定义 WebClient 与调度器。 */
+    LlmClient(LlmConfig config, WebClient webClient, Scheduler deliveryScheduler) {
+        this.config = config;
+        this.webClient = webClient;
+        this.deliveryScheduler = deliveryScheduler;
+    }
+
+    private static WebClient buildWebClient(LlmConfig config) {
+        LlmConfig.Agent agent = config != null && config.getAgent() != null
+                ? config.getAgent()
+                : new LlmConfig.Agent();
+        int connectTimeoutMs = Math.max(agent.getConnectTimeoutMs(), 1000);
+        long readTimeoutMs = Math.max(agent.getReadTimeoutMs(), 5000L);
+
+        ConnectionProvider provider = ConnectionProvider.builder("ai-agent-pool")
+                .maxConnections(200)
+                .pendingAcquireTimeout(Duration.ofSeconds(10))
+                .maxIdleTime(Duration.ofSeconds(60))
+                .build();
+
+        HttpClient httpClient = HttpClient.create(provider)
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, connectTimeoutMs)
+                .responseTimeout(Duration.ofMillis(readTimeoutMs))
+                .doOnConnected(conn -> conn.addHandlerLast(
+                        new ReadTimeoutHandler(readTimeoutMs, TimeUnit.MILLISECONDS)));
+
+        ExchangeStrategies strategies = ExchangeStrategies.builder()
+                .codecs(cfg -> cfg.defaultCodecs().maxInMemorySize(4 * 1024 * 1024))
+                .build();
+
+        return WebClient.builder()
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .exchangeStrategies(strategies)
+                .build();
+    }
+
+    /** 上游导诊 Agent 的结构化 SSE 事件。 */
+    public enum EventType {
+        DELTA,
+        STATUS,
+        ERROR,
+        DONE
+    }
+
+    public record AgentStreamEvent(EventType type, String content) {
+        public static AgentStreamEvent delta(String text) {
+            return new AgentStreamEvent(EventType.DELTA, text);
+        }
+
+        public static AgentStreamEvent status(String status) {
+            return new AgentStreamEvent(EventType.STATUS, status);
+        }
+
+        public static AgentStreamEvent error(String message) {
+            return new AgentStreamEvent(EventType.ERROR, message);
+        }
+
+        public static AgentStreamEvent done() {
+            return new AgentStreamEvent(EventType.DONE, "[COMPLETE]");
+        }
+    }
+
+    private static class AgentHttpException extends RuntimeException {
+        private final int statusCode;
+
+        AgentHttpException(int statusCode, String body) {
+            super("AI 导诊服务异常(" + statusCode + "): " + body);
+            this.statusCode = statusCode;
+        }
+
+        int getStatusCode() {
+            return statusCode;
+        }
+    }
+
+    // ---------- 同步非流式接口（POST /api/ai/triage） ----------
 
     /** 非流式：调用导诊 agent，返回完整文本（用于 POST /api/ai/triage）。 */
     public String chat(String symptoms, String threadId) {
@@ -57,234 +156,332 @@ public class LlmClient {
     /** 非流式（含本院科室目录、当前登录患者 ID 与姓名）：调用导诊 agent，返回完整文本。 */
     public String chat(String symptoms, String threadId, List<Department> departments,
                        Long patientId, String patientName) {
-        return consumeAgent(symptoms, threadId, departments, patientId, patientName, null, null, null);
-    }
-
-    /** 流式：调用导诊 agent，向 response 透传 JSON SSE，并返回完整文本（用于落库）。 */
-    public String chatStream(String symptoms, String threadId, HttpServletResponse response) {
-        return chatStream(symptoms, threadId, Collections.emptyList(), response);
-    }
-
-    /** 客户端主动断开 SSE 连接时的内部异常，避免二次写出 */
-    private static class SseClientDisconnectedException extends RuntimeException {
-        SseClientDisconnectedException(Throwable cause) {
-            super("SSE 客户端已断开连接", cause);
+        long readTimeoutMs = Math.max(config.getAgent().getReadTimeoutMs(), 5000L);
+        StringBuilder full = new StringBuilder();
+        try {
+            streamAgent(symptoms, threadId, departments, patientId, patientName)
+                    .takeUntil(event -> event.type() == EventType.DONE || event.type() == EventType.ERROR)
+                    .doOnNext(event -> {
+                        if (event.type() == EventType.DELTA) {
+                            full.append(event.content());
+                        } else if (event.type() == EventType.ERROR) {
+                            throw new BusinessException(ErrorCode.INTERNAL_ERROR, event.content());
+                        }
+                    })
+                    .then()
+                    .block(Duration.ofMillis(readTimeoutMs + 5000L));
+            return full.toString();
+        } catch (Exception ex) {
+            Throwable cause = Exceptions.unwrap(ex);
+            if (cause instanceof BusinessException be) {
+                throw be;
+            }
+            if (cause instanceof AgentHttpException ahe) {
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI 导诊服务异常(" + ahe.getStatusCode() + ")");
+            }
+            log.error("调用导诊 agent 失败: {}", cause.getMessage(), cause);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "无法连接 AI 导诊服务，请确认 smart_medical_agent 已启动");
         }
     }
 
-    /** 通知 Python Agent 清理对应 threadId 的 SQLite 对话记忆（尽最大努力，失败不影响主流程） */
-    public void deleteThread(String threadId) {
-        if (threadId == null || threadId.isBlank()) return;
-        HttpURLConnection conn = null;
-        try {
-            String baseUrl = config.getAgent().getBaseUrl();
-            String encoded = URLEncoder.encode(threadId, StandardCharsets.UTF_8);
-            URL url = new URL(baseUrl + "/api/v1/chat/messages?thread_id=" + encoded);
-            conn = openConnection(url);
-            conn.setRequestMethod("DELETE");
-            applyInternalAuthHeader(conn);
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(5000);
-            int code = conn.getResponseCode();
-            if (code >= 400) {
-                log.warn("清理导诊 Agent 记忆返回非 2xx: threadId={}, HTTP {}", threadId, code);
+    // ---------- 异步响应式流式透传（POST /api/ai/triage/stream） ----------
+
+    /**
+     * 异步流式透传：通过 WebClient 非阻塞消费 Python Agent SSE 流并桥接到 SseEmitter，
+     * 立即释放 Tomcat 工作线程；流正常完成后在非阻塞调度线程池执行 onCompleteContent 落库回调；
+     * 客户端断开或超时时第一时间取消上游 HTTP 请求。
+     */
+    public SseEmitter chatStream(String symptoms, String threadId, List<Department> departments,
+                                 Long patientId, String patientName,
+                                 Consumer<String> onCompleteContent) {
+        long sseTimeoutMs = Math.max(config.getAgent().getSseTimeoutMs(), 10000L);
+        SseEmitter emitter = createSseEmitter(sseTimeoutMs);
+
+        StringBuilder full = new StringBuilder();
+        AtomicBoolean finished = new AtomicBoolean(false);
+        AtomicBoolean failed = new AtomicBoolean(false);
+        AtomicReference<Disposable> subscriptionRef = new AtomicReference<>();
+
+        Runnable cancelUpstream = () -> {
+            Disposable d = subscriptionRef.getAndSet(null);
+            if (d != null && !d.isDisposed()) {
+                d.dispose();
             }
+        };
+
+        emitter.onCompletion(() -> {
+            finished.set(true);
+            cancelUpstream.run();
+        });
+
+        emitter.onTimeout(() -> {
+            if (finished.compareAndSet(false, true)) {
+                failed.set(true);
+                cancelUpstream.run();
+                log.warn("AI 导诊 SSE 响应超时: threadId={}", threadId);
+                sendErrorAndDoneSafely(emitter, "AI 导诊响应超时，请稍后重试。");
+                completeSafely(emitter);
+            } else {
+                cancelUpstream.run();
+            }
+        });
+
+        emitter.onError(ex -> {
+            finished.set(true);
+            failed.set(true);
+            cancelUpstream.run();
+            log.info("AI 导诊 SSE 客户端连接断开: threadId={}, err={}",
+                    threadId, ex == null ? "" : ex.getMessage());
+        });
+
+        Disposable disposable = streamAgent(symptoms, threadId, departments, patientId, patientName)
+                .publishOn(deliveryScheduler)
+                .subscribe(
+                        event -> handleStreamEvent(
+                                event, threadId, emitter, full, finished, failed, cancelUpstream, onCompleteContent
+                        ),
+                        err -> handleStreamError(err, threadId, emitter, finished, failed, cancelUpstream),
+                        () -> finishStreamSuccess(emitter, full, finished, failed, cancelUpstream, onCompleteContent)
+                );
+
+        subscriptionRef.set(disposable);
+        if (finished.get()) {
+            cancelUpstream.run();
+        }
+        return emitter;
+    }
+
+    /** 以非阻塞 Reactive Flux 消费 Python Agent 的 SSE 事件流。 */
+    public Flux<AgentStreamEvent> streamAgent(String symptoms, String threadId, List<Department> departments,
+                                              Long patientId, String patientName) {
+        String endpoint = config.getAgent().getBaseUrl() + config.getAgent().getChatPath();
+        Map<String, Object> body = buildChatPayload(symptoms, threadId, departments, patientId, patientName);
+
+        return webClient.post()
+                .uri(URI.create(endpoint))
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .headers(this::applyInternalAuthHeader)
+                .bodyValue(body)
+                .retrieve()
+                .onStatus(status -> status.value() != 200, resp -> resp.bodyToMono(String.class)
+                        .defaultIfEmpty("")
+                        .flatMap(errBody -> {
+                            int code = resp.statusCode().value();
+                            log.error("导诊 agent 返回错误: HTTP {} - {}", code, errBody);
+                            return Mono.error(new AgentHttpException(code, errBody));
+                        }))
+                .bodyToFlux(SSE_TYPE)
+                .mapNotNull(this::toAgentEvent);
+    }
+
+    /** 通知 Python Agent 清理对应 threadId 的 SQLite 对话记忆（尽最大努力，失败不影响主流程）。 */
+    public void deleteThread(String threadId) {
+        if (threadId == null || threadId.isBlank()) {
+            return;
+        }
+        try {
+            URI uri = UriComponentsBuilder.fromUriString(config.getAgent().getBaseUrl() + "/api/v1/chat/messages")
+                    .queryParam("thread_id", threadId)
+                    .build()
+                    .encode(StandardCharsets.UTF_8)
+                    .toUri();
+
+            webClient.delete()
+                    .uri(uri)
+                    .headers(this::applyInternalAuthHeader)
+                    .exchangeToMono(resp -> {
+                        int code = resp.statusCode().value();
+                        if (code >= 400) {
+                            log.warn("清理导诊 Agent 记忆返回非 2xx: threadId={}, HTTP {}", threadId, code);
+                        }
+                        return resp.releaseBody();
+                    })
+                    .timeout(Duration.ofSeconds(5))
+                    .block();
         } catch (Exception e) {
             log.warn("清理导诊 Agent 记忆失败（已忽略）: threadId={}, err={}", threadId, e.getMessage());
-        } finally {
-            if (conn != null) conn.disconnect();
         }
     }
 
-    /** 流式（含本院科室目录）：调用导诊 agent，向 response 透传 JSON SSE，并返回完整文本（用于落库）。 */
-    public String chatStream(String symptoms, String threadId, List<Department> departments,
-                             HttpServletResponse response) {
-        return chatStream(symptoms, threadId, departments, null, response);
+    // ---------- 内部辅助 ----------
+
+    protected SseEmitter createSseEmitter(long timeoutMs) {
+        return new SseEmitter(timeoutMs);
     }
 
-    /** 流式（含本院科室目录与当前登录患者 ID）：调用导诊 agent，向 response 透传 JSON SSE（含 status/error），并返回完整文本（用于落库）。 */
-    public String chatStream(String symptoms, String threadId, List<Department> departments, Long patientId,
-                             HttpServletResponse response) {
-        return chatStream(symptoms, threadId, departments, patientId, null, response);
-    }
-
-    /** 流式（含本院科室目录、当前登录患者 ID 与姓名）：调用导诊 agent，向 response 透传 JSON SSE（含 status/error），并返回完整文本（用于落库）。 */
-    public String chatStream(String symptoms, String threadId, List<Department> departments,
-                             Long patientId, String patientName, HttpServletResponse response) {
-        prepareSseResponse(response);
-        PrintWriter writer;
-        try {
-            writer = response.getWriter();
-        } catch (IOException e) {
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI 响应初始化失败");
+    private void handleStreamEvent(AgentStreamEvent event,
+                                   String threadId,
+                                   SseEmitter emitter,
+                                   StringBuilder full,
+                                   AtomicBoolean finished,
+                                   AtomicBoolean failed,
+                                   Runnable cancelUpstream,
+                                   Consumer<String> onCompleteContent) {
+        if (finished.get()) {
+            cancelUpstream.run();
+            return;
         }
-        Consumer<String> onData = (chunk) -> {
-            try {
-                String jsonFrame = objectMapper.writeValueAsString(Map.of("delta", chunk));
-                writer.write("data: " + jsonFrame + "\n\n");
-                writer.flush();
-                response.flushBuffer();
-            } catch (IOException ex) {
-                throw new SseClientDisconnectedException(ex);
-            }
-        };
-        Consumer<String> onStatus = (statusMsg) -> {
-            try {
-                String jsonFrame = objectMapper.writeValueAsString(Map.of("status", statusMsg));
-                writer.write("event: status\ndata: " + jsonFrame + "\n\n");
-                writer.flush();
-                response.flushBuffer();
-            } catch (IOException ex) {
-                throw new SseClientDisconnectedException(ex);
-            }
-        };
-        Consumer<String> onError = (errMsg) -> {
-            try {
-                String jsonFrame = objectMapper.writeValueAsString(Map.of("error", errMsg));
-                writer.write("event: error\ndata: " + jsonFrame + "\n\n");
-                writer.flush();
-                response.flushBuffer();
-            } catch (IOException ex) {
-                throw new SseClientDisconnectedException(ex);
-            }
-        };
-        String full;
         try {
-            full = consumeAgent(symptoms, threadId, departments, patientId, patientName, onData, onStatus, onError);
-        } catch (SseClientDisconnectedException dc) {
-            log.info("AI 导诊 SSE 客户端已断开连接: threadId={}", threadId);
-            return "";
-        } catch (BusinessException be) {
-            // 已通过 event: error 通知前端，返回空串避免将错误文案当作医嘱落库
-            log.warn("导诊 agent 业务异常: {}", be.getMessage());
-            writeSseDoneSafely(writer);
-            return "";
+            switch (event.type()) {
+                case DELTA -> {
+                    full.append(event.content());
+                    String jsonFrame = objectMapper.writeValueAsString(Map.of("delta", event.content()));
+                    emitter.send(SseEmitter.event().data(jsonFrame, TEXT_PLAIN_UTF8));
+                }
+                case STATUS -> {
+                    String jsonFrame = objectMapper.writeValueAsString(Map.of("status", event.content()));
+                    emitter.send(SseEmitter.event().name("status").data(jsonFrame, TEXT_PLAIN_UTF8));
+                }
+                case ERROR -> {
+                    if (finished.compareAndSet(false, true)) {
+                        failed.set(true);
+                        cancelUpstream.run();
+                        log.warn("导诊 agent 返回业务错误事件: threadId={}, msg={}", threadId, event.content());
+                        sendErrorAndDoneSafely(emitter, event.content());
+                        completeSafely(emitter);
+                    }
+                }
+                case DONE -> finishStreamSuccess(emitter, full, finished, failed, cancelUpstream, onCompleteContent);
+            }
+        } catch (Exception ex) {
+            // 客户端断开连接时写出失败，立即中止上游流并不落库
+            if (finished.compareAndSet(false, true)) {
+                failed.set(true);
+                cancelUpstream.run();
+                log.info("AI 导诊 SSE 写出失败（客户端可能已断开）: threadId={}, err={}", threadId, ex.getMessage());
+                completeSafely(emitter);
+            }
         }
-        writeSseDoneSafely(writer);
-        return full;
     }
 
-    private void writeSseDoneSafely(PrintWriter writer) {
+    private void handleStreamError(Throwable err,
+                                   String threadId,
+                                   SseEmitter emitter,
+                                   AtomicBoolean finished,
+                                   AtomicBoolean failed,
+                                   Runnable cancelUpstream) {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        failed.set(true);
+        cancelUpstream.run();
+        Throwable cause = Exceptions.unwrap(err);
+        String userMessage;
+        if (cause instanceof AgentHttpException) {
+            userMessage = "AI 导诊服务暂不可用，请稍后重试。";
+        } else {
+            log.error("调用导诊 agent 失败: threadId={}, err={}", threadId, cause.getMessage(), cause);
+            userMessage = "AI 导诊服务连接失败，请确认 smart_medical_agent 已启动。";
+        }
+        sendErrorAndDoneSafely(emitter, userMessage);
+        completeSafely(emitter);
+    }
+
+    private void finishStreamSuccess(SseEmitter emitter,
+                                     StringBuilder full,
+                                     AtomicBoolean finished,
+                                     AtomicBoolean failed,
+                                     Runnable cancelUpstream,
+                                     Consumer<String> onCompleteContent) {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        cancelUpstream.run();
+        sendDoneSafely(emitter);
+        completeSafely(emitter);
+        if (!failed.get() && onCompleteContent != null) {
+            String content = full.toString();
+            if (!content.isBlank()) {
+                try {
+                    onCompleteContent.accept(content);
+                } catch (Exception ex) {
+                    log.error("AI 导诊流式结果异步落库失败: {}", ex.getMessage(), ex);
+                }
+            }
+        }
+    }
+
+    private void sendErrorAndDoneSafely(SseEmitter emitter, String errMsg) {
         try {
-            writer.write("event: done\ndata: [COMPLETE]\n\n");
-            writer.flush();
+            String jsonFrame = objectMapper.writeValueAsString(Map.of("error", errMsg));
+            emitter.send(SseEmitter.event().name("error").data(jsonFrame, TEXT_PLAIN_UTF8));
+        } catch (Exception ignored) {
+            // 客户端已断开时忽略
+        }
+        sendDoneSafely(emitter);
+    }
+
+    private void sendDoneSafely(SseEmitter emitter) {
+        try {
+            emitter.send(SseEmitter.event().name("done").data("[COMPLETE]", TEXT_PLAIN_UTF8));
         } catch (Exception ignored) {
             // 客户端已断开时忽略
         }
     }
 
-    /**
-     * 统一调用 Python 导诊 agent（smart_medical_agent）的流式接口。
-     * 解析其 JSON SSE 帧（data: {"delta": "..."} / event: status / event: error / [COMPLETE]），
-     * 完整保留换行与空格，逐块通过 onData 回调返回，并汇总完整文本。
-     */
-    private String consumeAgent(String symptoms, String threadId, List<Department> departments,
-                                Long patientId, String patientName,
-                                Consumer<String> onData, Consumer<String> onStatus, Consumer<String> onError) {
-        String endpoint = config.getAgent().getBaseUrl() + config.getAgent().getChatPath();
-        StringBuilder full = new StringBuilder();
-        HttpURLConnection conn = null;
+    private void completeSafely(SseEmitter emitter) {
         try {
-            URL url = new URL(endpoint);
-            conn = openConnection(url);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            applyInternalAuthHeader(conn);
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(120000);
+            emitter.complete();
+        } catch (Exception ignored) {
+            // 已完成或连接已关闭时忽略
+        }
+    }
 
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("message", symptoms);
-            body.put("thread_id", threadId);
-            if (patientId != null) {
-                body.put("patient_id", patientId);
-            }
-            if (patientName != null && !patientName.isBlank()) {
-                body.put("patient_name", patientName.trim());
-            }
-            if (departments != null && !departments.isEmpty()) {
-                List<Map<String, String>> deptPayload = new ArrayList<>(departments.size());
-                for (Department d : departments) {
-                    if (d == null || d.getName() == null || d.getName().isBlank()) continue;
-                    Map<String, String> item = new LinkedHashMap<>();
-                    item.put("name", d.getName().trim());
-                    item.put("description", d.getDescription() == null ? "" : d.getDescription().trim());
-                    deptPayload.add(item);
+    private Map<String, Object> buildChatPayload(String symptoms, String threadId, List<Department> departments,
+                                                 Long patientId, String patientName) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("message", symptoms);
+        body.put("thread_id", threadId);
+        if (patientId != null) {
+            body.put("patient_id", patientId);
+        }
+        if (patientName != null && !patientName.isBlank()) {
+            body.put("patient_name", patientName.trim());
+        }
+        if (departments != null && !departments.isEmpty()) {
+            List<Map<String, String>> deptPayload = new ArrayList<>(departments.size());
+            for (Department d : departments) {
+                if (d == null || d.getName() == null || d.getName().isBlank()) {
+                    continue;
                 }
-                body.put("departments", deptPayload);
+                Map<String, String> item = new LinkedHashMap<>();
+                item.put("name", d.getName().trim());
+                item.put("description", d.getDescription() == null ? "" : d.getDescription().trim());
+                deptPayload.add(item);
             }
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(objectMapper.writeValueAsString(body).getBytes(StandardCharsets.UTF_8));
-            }
+            body.put("departments", deptPayload);
+        }
+        return body;
+    }
 
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                String err = readStream(conn.getErrorStream());
-                log.error("导诊 agent 返回错误: HTTP {} - {}", code, err);
-                if (onError != null) {
-                    onError.accept("AI 导诊服务暂不可用，请稍后重试。");
-                }
-                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "AI 导诊服务异常(" + code + ")");
-            }
+    private AgentStreamEvent toAgentEvent(ServerSentEvent<String> sse) {
+        if (sse == null) {
+            return null;
+        }
+        String eventName = sse.event() == null ? null : sse.event().trim();
+        String raw = sse.data();
+        if (raw == null) {
+            return "done".equals(eventName) ? AgentStreamEvent.done() : null;
+        }
+        if ("done".equals(eventName) || "[COMPLETE]".equals(raw.trim())) {
+            return AgentStreamEvent.done();
+        }
+        if ("status".equals(eventName)) {
+            String statusMsg = extractStatus(raw);
+            return statusMsg.isEmpty() ? null : AgentStreamEvent.status(statusMsg);
+        }
+        if ("error".equals(eventName)) {
+            return AgentStreamEvent.error(extractError(raw));
+        }
+        String delta = extractDelta(raw);
+        return delta.isEmpty() ? null : AgentStreamEvent.delta(delta);
+    }
 
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                String currentEvent = null;
-                while ((line = reader.readLine()) != null) {
-                    if (line.isBlank()) {
-                        currentEvent = null;
-                        continue;
-                    }
-                    if (line.startsWith("event:")) {
-                        currentEvent = line.substring(6).trim();
-                        continue;
-                    }
-                    if (!line.startsWith("data:")) {
-                        continue;
-                    }
-                    String raw = line.startsWith("data: ") ? line.substring(6) : line.substring(5);
-                    if ("[COMPLETE]".equals(raw.trim())) {
-                        continue;
-                    }
-                    if ("status".equals(currentEvent)) {
-                        String statusMsg = extractStatus(raw);
-                        if (onStatus != null && !statusMsg.isEmpty()) {
-                            onStatus.accept(statusMsg);
-                        }
-                        continue;
-                    }
-                    if ("error".equals(currentEvent)) {
-                        String errMsg = extractError(raw);
-                        if (onError != null) {
-                            onError.accept(errMsg);
-                        }
-                        throw new BusinessException(ErrorCode.INTERNAL_ERROR, errMsg);
-                    }
-                    String delta = extractDelta(raw);
-                    if (delta.isEmpty()) {
-                        continue;
-                    }
-                    full.append(delta);
-                    if (onData != null) {
-                        onData.accept(delta);
-                    }
-                }
-            }
-            return full.toString();
-        } catch (SseClientDisconnectedException | BusinessException e) {
-            throw e;
-        } catch (Exception e) {
-            log.error("调用导诊 agent 失败: {}", e.getMessage(), e);
-            if (onError != null) {
-                onError.accept("AI 导诊服务连接失败，请确认 smart_medical_agent 已启动。");
-            }
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "无法连接 AI 导诊服务，请确认 smart_medical_agent 已启动");
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+    private void applyInternalAuthHeader(HttpHeaders headers) {
+        String token = config.getAgent() != null ? config.getAgent().getInternalToken() : null;
+        if (token != null && !token.isBlank()) {
+            headers.set(InternalAiAuthInterceptor.HEADER_INTERNAL_TOKEN, token.trim());
         }
     }
 
@@ -333,39 +530,5 @@ public class LlmClient {
             }
         }
         return raw;
-    }
-
-    private void prepareSseResponse(HttpServletResponse response) {
-        response.setContentType("text/event-stream");
-        response.setCharacterEncoding("UTF-8");
-        response.setHeader("Cache-Control", "no-cache");
-        response.setHeader("Connection", "keep-alive");
-    }
-
-    protected HttpURLConnection openConnection(URL url) throws IOException {
-        return (HttpURLConnection) url.openConnection();
-    }
-
-    private void applyInternalAuthHeader(HttpURLConnection conn) {
-        String token = config.getAgent() != null ? config.getAgent().getInternalToken() : null;
-        if (token != null && !token.isBlank()) {
-            conn.setRequestProperty(InternalAiAuthInterceptor.HEADER_INTERNAL_TOKEN, token.trim());
-        }
-    }
-
-    private String readStream(InputStream stream) {
-        if (stream == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
-            }
-        } catch (Exception e) {
-            log.warn("读取错误响应流失败: {}", e.getMessage());
-        }
-        return sb.toString();
     }
 }

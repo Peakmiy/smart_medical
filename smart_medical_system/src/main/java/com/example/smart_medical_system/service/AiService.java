@@ -2,7 +2,7 @@ package com.example.smart_medical_system.service;
 
 import com.example.smart_medical_system.dto.AiTriageRequest;
 import com.example.smart_medical_system.entity.AiDiagnosisSession;
-import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
@@ -22,5 +22,5 @@ public interface AiService {
     // ---------- 导诊 ----------
     Map<String, Object> triage(Long patientId, AiTriageRequest req);
 
-    void triageStream(Long patientId, AiTriageRequest req, HttpServletResponse response);
+    SseEmitter triageStream(Long patientId, AiTriageRequest req);
 }

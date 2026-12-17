@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: smart_medical_system
+  main:
+    # 仅引入 WebClient 做上游非阻塞流式转发，保持整个应用以 Servlet(Tomcat) 模式运行
+    web-application-type: servlet
   config:
     import: optional:classpath:application-local.yml
   datasource:
@@ -42,6 +45,9 @@ ai:
     base-url: http://localhost:8001
     chat-path: /api/v1/chat/stream
     internal-token: ${AI_INTERNAL_TOKEN:smart-medical-internal-dev-token}
+    connect-timeout-ms: 10000
+    read-timeout-ms: 120000
+    sse-timeout-ms: 130000
   # AI 导诊限流（基于 Redis，按患者维度）
   rate-limit:
     window-seconds: 60

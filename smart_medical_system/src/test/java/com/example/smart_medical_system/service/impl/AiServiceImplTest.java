@@ -1,8 +1,10 @@
 package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.example.smart_medical_system.client.LlmClient;
+import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.dto.AiTriageRequest;
 import com.example.smart_medical_system.entity.AiDiagnosis;
 import com.example.smart_medical_system.entity.AiDiagnosisSession;
@@ -17,18 +19,24 @@ import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -116,5 +124,60 @@ class AiServiceImplTest {
         aiService.triage(43L, req);
 
         verify(llmClient).chat(eq("查我的预约"), eq("triage-43-def"), eq(List.of()), eq(43L), isNull());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void triageStream_returnsEmitterAndSavesMessageOnCompletionCallback() {
+        AiDiagnosisSession session = new AiDiagnosisSession();
+        session.setId(20L);
+        session.setPatientId(50L);
+        session.setThreadId("triage-50-xyz");
+        session.setMessageCount(0);
+
+        Patient patient = new Patient();
+        patient.setId(50L);
+        patient.setName("王小红");
+
+        Department dept = new Department();
+        dept.setId(2L);
+        dept.setName("呼吸内科");
+
+        SseEmitter expectedEmitter = new SseEmitter(130000L);
+        when(aiDiagnosisSessionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(session);
+        when(departmentCacheService.getAllDepartments()).thenReturn(List.of(dept));
+        when(patientMapper.selectById(50L)).thenReturn(patient);
+        when(llmClient.chatStream(eq("干咳两天"), eq("triage-50-xyz"), eq(List.of(dept)), eq(50L), eq("王小红"), any(Consumer.class)))
+                .thenReturn(expectedEmitter);
+
+        AiTriageRequest req = new AiTriageRequest();
+        req.setSessionId(20L);
+        req.setSymptoms("干咳两天");
+
+        SseEmitter actualEmitter = aiService.triageStream(50L, req);
+        assertSame(expectedEmitter, actualEmitter);
+
+        // 触发流完成回调，确认异步落库与会话更新正常执行
+        ArgumentCaptor<Consumer<String>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        verify(llmClient).chatStream(eq("干咳两天"), eq("triage-50-xyz"), eq(List.of(dept)), eq(50L), eq("王小红"), callbackCaptor.capture());
+        callbackCaptor.getValue().accept("建议挂呼吸内科。");
+
+        ArgumentCaptor<AiDiagnosis> recordCaptor = ArgumentCaptor.forClass(AiDiagnosis.class);
+        verify(aiDiagnosisMapper).insert(recordCaptor.capture());
+        assertEquals("干咳两天", recordCaptor.getValue().getSymptomsInput());
+        assertEquals("建议挂呼吸内科。", recordCaptor.getValue().getAiResponse());
+        verify(aiDiagnosisSessionMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void triageStream_throwsSynchronouslyWhenSessionNotFoundBeforeOpeningStream() {
+        when(aiDiagnosisSessionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+
+        AiTriageRequest req = new AiTriageRequest();
+        req.setSessionId(999L);
+        req.setSymptoms("头痛");
+
+        assertThrows(BusinessException.class, () -> aiService.triageStream(50L, req));
+        verify(llmClient, never()).chatStream(any(), any(), any(), any(), any(), any());
     }
 }

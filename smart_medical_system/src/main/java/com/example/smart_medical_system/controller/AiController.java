@@ -4,10 +4,13 @@ import com.example.smart_medical_system.common.Result;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.AiTriageRequest;
 import com.example.smart_medical_system.service.AiService;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.Map;
 
@@ -61,10 +64,14 @@ public class AiController {
         return Result.ok(aiService.triage(AuthContext.getCurrentUserId(), req));
     }
 
-    /** 流式导诊（SSE） */
+    /** 流式导诊（SSE 异步响应式转发） */
     @PostMapping("/triage/stream")
-    public void triageStream(@Valid @RequestBody AiTriageRequest req,
-                             HttpServletResponse response) {
-        aiService.triageStream(AuthContext.getCurrentUserId(), req, response);
+    public ResponseEntity<SseEmitter> triageStream(@Valid @RequestBody AiTriageRequest req) {
+        SseEmitter emitter = aiService.triageStream(AuthContext.getCurrentUserId(), req);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                .header("X-Accel-Buffering", "no")
+                .contentType(new MediaType("text", "event-stream", java.nio.charset.StandardCharsets.UTF_8))
+                .body(emitter);
     }
 }

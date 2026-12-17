@@ -16,7 +16,6 @@ import com.example.smart_medical_system.mapper.AiDiagnosisSessionMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.AiService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
-import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +24,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.LocalDateTime;
 
@@ -176,16 +176,23 @@ public class AiServiceImpl implements AiService {
         return result;
     }
 
-    /** 流式导诊（SSE） */
+    /** 流式导诊（SSE 异步响应式转发：同步完成前置校验后立即释放 Tomcat 线程） */
     @Override
-    public void triageStream(Long patientId, AiTriageRequest req, HttpServletResponse response) {
+    public SseEmitter triageStream(Long patientId, AiTriageRequest req) {
         checkTriageRateLimit(patientId);
         SessionRef ref = resolveSession(patientId, req.getSessionId());
         List<Department> departments = departmentCacheService.getAllDepartments();
         String patientName = resolvePatientName(patientId);
-        String aiContent = llmClient.chatStream(
-                req.getSymptoms(), ref.session().getThreadId(), departments, patientId, patientName, response);
-        saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent);
+        AiDiagnosisSession session = ref.session();
+        String symptoms = req.getSymptoms();
+        return llmClient.chatStream(
+                symptoms,
+                session.getThreadId(),
+                departments,
+                patientId,
+                patientName,
+                aiContent -> saveMessage(patientId, session, symptoms, aiContent)
+        );
     }
 
     // ---------- 内部 ----------

@@ -4,6 +4,7 @@ import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.exception.NotPermissionException;
 import cn.dev33.satoken.exception.NotRoleException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +13,7 @@ import org.mybatis.spring.MyBatisSystemException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
@@ -20,6 +22,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
@@ -38,6 +42,7 @@ public class GlobalExceptionHandler {
                 request.getRequestURI(), e.getCode(), e.getMessage());
         ErrorCode errorCode = resolveErrorCode(e.getCode());
         return ResponseEntity.status(errorCode.getHttpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(Result.fail(e.getCode(), e.getMessage()));
     }
 
@@ -185,13 +190,31 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * SSE 异步请求超时或客户端主动断开：响应已提交为 text/event-stream，静默结束避免二次写 JSON 报转换错误
+     */
+    @ExceptionHandler({AsyncRequestTimeoutException.class, AsyncRequestNotUsableException.class})
+    public ResponseEntity<Void> handleAsyncStreamException(Exception e, HttpServletRequest request) {
+        log.info("[AsyncStreamEnded] uri={} | class={} | message={}",
+                request.getRequestURI(), e.getClass().getSimpleName(), e.getMessage());
+        return null;
+    }
+
+    /**
      * 兜底异常：生产环境不暴露堆栈和内部信息
      */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<Result<?>> handleException(Exception e, HttpServletRequest request) {
+    public ResponseEntity<Result<?>> handleException(Exception e,
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
+        if (response != null && response.isCommitted()) {
+            log.info("[CommittedResponseException] uri={} | class={} | message={}",
+                    request.getRequestURI(), e.getClass().getSimpleName(), e.getMessage());
+            return null;
+        }
         log.error("[UnexpectedException] uri={} | class={} | message={}",
                 request.getRequestURI(), e.getClass().getName(), e.getMessage(), e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(Result.fail(ErrorCode.INTERNAL_ERROR.getCode(), ErrorCode.INTERNAL_ERROR.getMessage()));
     }
 

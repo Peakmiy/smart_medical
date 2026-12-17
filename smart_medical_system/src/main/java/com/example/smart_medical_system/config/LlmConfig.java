@@ -36,5 +36,11 @@ public class LlmConfig {
         private String chatPath = "/api/v1/chat/stream";
         /** Python Agent 回调 Java 内部查询接口时携带的共享密钥（X-Internal-Token）。 */
         private String internalToken = "smart-medical-internal-dev-token";
+        /** 连接 Python Agent 的建连超时（毫秒）。 */
+        private int connectTimeoutMs = 10000;
+        /** 等待 Python Agent 响应头及单帧空闲读取的超时（毫秒）。 */
+        private long readTimeoutMs = 120000L;
+        /** SseEmitter 异步连接超时（毫秒），略大于 readTimeoutMs 以便优先透传上游错误帧。 */
+        private long sseTimeoutMs = 130000L;
     }
 }
