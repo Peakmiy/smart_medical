@@ -9,7 +9,14 @@
       <section class="doctor-hero-card sm-surface-card">
         <div class="hero-main">
           <div class="hero-identity">
-            <div class="hero-avatar">{{ (doctor.name || '医').charAt(0) }}</div>
+            <UserAvatar
+              :src="doctor.avatar"
+              :text="(doctor.name || '医').charAt(0)"
+              :size="64"
+              shape="rounded"
+              :radius="18"
+              class="hero-avatar"
+            />
             <div class="hero-meta">
               <div class="hero-name-row">
                 <h1 class="hero-name">{{ doctor.name }}</h1>
@@ -563,6 +570,7 @@ import {
 } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
+import UserAvatar from '@/components/UserAvatar.vue'
 import {
   WEEKDAY_HEADERS,
   type DoctorScheduleItem,

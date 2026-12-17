@@ -107,6 +107,10 @@ app:
       - http://127.0.0.1:5173
       - http://localhost:4173
       - http://127.0.0.1:4173
+  upload:
+    base-dir: ${APP_UPLOAD_BASE_DIR:./uploads}
+    url-prefix: /uploads
+    avatar-max-size-bytes: 2097152
 
 # 日志
 logging:

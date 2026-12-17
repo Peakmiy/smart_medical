@@ -72,6 +72,9 @@ api.interceptors.request.use(config => {
   const role = getRoleForRequest(config)
   const token = getAuth(role).token
   if (token) config.headers.Authorization = `Bearer ${token}`
+  if (config.data instanceof FormData) {
+    delete config.headers['Content-Type']
+  }
   return config
 })
 

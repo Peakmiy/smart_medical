@@ -29,7 +29,14 @@
         @click="router.push('/patient/doctor/' + d.id)"
       >
         <div class="doctor-top">
-          <div class="doctor-avatar">{{ (d.name || '医').charAt(0) }}</div>
+          <UserAvatar
+            :src="d.avatar"
+            :text="(d.name || '医').charAt(0)"
+            :size="54"
+            shape="rounded"
+            :radius="16"
+            class="doctor-avatar"
+          />
           <div class="doctor-meta">
             <div class="doctor-name-row">
               <h3>{{ d.name }}</h3>
@@ -68,6 +75,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Search, Calendar } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
+import UserAvatar from '@/components/UserAvatar.vue'
 
 const route = useRoute()
 const router = useRouter()

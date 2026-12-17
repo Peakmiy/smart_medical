@@ -27,4 +27,6 @@ public class Appointment {
     private Integer patientGender;
     @TableField(exist = false)
     private Integer patientAge;
+    @TableField(exist = false)
+    private String patientAvatar;
 }

@@ -26,6 +26,10 @@ public class Consultation {
     @TableField(exist = false)
     private Integer patientAge;
     @TableField(exist = false)
+    private String patientAvatar;
+    @TableField(exist = false)
+    private String doctorAvatar;
+    @TableField(exist = false)
     private java.time.LocalDate appointmentDate;
     @TableField(exist = false)
     private String appointmentPeriod;

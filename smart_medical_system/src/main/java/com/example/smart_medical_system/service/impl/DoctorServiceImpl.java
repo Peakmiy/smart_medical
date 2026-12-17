@@ -1,7 +1,9 @@
 package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.example.smart_medical_system.common.AvatarUrlValidator;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
@@ -54,7 +57,7 @@ public class DoctorServiceImpl implements DoctorService {
         if (d.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
         String token = AuthContext.login(AuthContext.ROLE_DOCTOR, d.getId());
         String displayName = (d.getName() != null && !d.getName().isBlank()) ? d.getName().trim() : d.getUsername();
-        return new LoginResponse(token, "", d.getId(), displayName, AuthContext.ROLE_DOCTOR);
+        return new LoginResponse(token, "", d.getId(), displayName, AuthContext.ROLE_DOCTOR, d.getAvatar());
     }
 
     @Override
@@ -63,6 +66,7 @@ public class DoctorServiceImpl implements DoctorService {
     }
 
     @Override
+    @Transactional
     public void updateProfile(Long doctorId, DoctorProfileUpdateRequest req) {
         if (req == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
@@ -75,29 +79,50 @@ public class DoctorServiceImpl implements DoctorService {
         // 仅白名单字段允许医生自行修改，严禁通过请求体篡改 deptId / title / status / username / password
         Doctor entity = new Doctor();
         entity.setId(doctorId);
+        boolean hasNonNullUpdate = false;
+        boolean clearAvatar = false;
+
         if (req.getName() != null) {
             String trimmedName = req.getName().trim();
             if (trimmedName.isEmpty()) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "医生姓名不能为空");
             }
             entity.setName(trimmedName);
+            hasNonNullUpdate = true;
         }
         if (req.getGender() != null) {
             if (!GenderEnum.isValid(req.getGender())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
             }
             entity.setGender(req.getGender());
+            hasNonNullUpdate = true;
         }
         if (req.getSpecialty() != null) {
             entity.setSpecialty(req.getSpecialty().trim());
+            hasNonNullUpdate = true;
         }
         if (req.getIntro() != null) {
             entity.setIntro(req.getIntro().trim());
+            hasNonNullUpdate = true;
         }
         if (req.getAvatar() != null) {
-            entity.setAvatar(req.getAvatar().trim());
+            String normalizedAvatar = AvatarUrlValidator.normalizeAndValidate(req.getAvatar());
+            if (normalizedAvatar.isEmpty()) {
+                clearAvatar = true;
+            } else {
+                entity.setAvatar(normalizedAvatar);
+                hasNonNullUpdate = true;
+            }
         }
-        doctorMapper.updateById(entity);
+        if (hasNonNullUpdate || !clearAvatar) {
+            doctorMapper.updateById(entity);
+        }
+        if (clearAvatar) {
+            doctorMapper.update(null, new UpdateWrapper<Doctor>()
+                    .eq("id", doctorId)
+                    .set("avatar", null)
+                    .set("update_time", LocalDateTime.now()));
+        }
     }
 
     @Override

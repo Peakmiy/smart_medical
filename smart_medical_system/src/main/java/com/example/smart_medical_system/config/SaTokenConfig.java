@@ -19,6 +19,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.Arrays;
@@ -30,6 +31,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
 
     private final InternalAiAuthInterceptor internalAiAuthInterceptor;
     private final AppCorsProperties appCorsProperties;
+    private final UploadProperties uploadProperties;
 
     /** 保留 BCryptPasswordEncoder，完全兼容数据库中已有的密码哈希 */
     @Bean
@@ -118,5 +120,17 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/api/appointments/config",
                         "/api/internal/ai/**"
                 );
+    }
+
+    /** 映射本地上传的静态资源（如头像图片 /uploads/**） */
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        String prefix = uploadProperties.getNormalizedUrlPrefix();
+        String location = uploadProperties.resolveBasePath().toUri().toString();
+        if (!location.endsWith("/")) {
+            location = location + "/";
+        }
+        registry.addResourceHandler(prefix + "/**")
+                .addResourceLocations(location);
     }
 }

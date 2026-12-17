@@ -13,6 +13,17 @@
     </div>
     <el-table :data="tableData" border>
         <el-table-column prop="id" label="编号" width="80"/>
+        <el-table-column label="头像" width="76" align="center">
+            <template #default="{row}">
+                <UserAvatar
+                    :src="row.avatar"
+                    :text="(row.name || '医').charAt(0)"
+                    :size="36"
+                    shape="rounded"
+                    :radius="10"
+                />
+            </template>
+        </el-table-column>
         <el-table-column prop="name" label="姓名">
             <template #default="{row}">
                 <el-link type="primary" :underline="false" @click="showDetail(row)">{{row.name}}</el-link>
@@ -52,6 +63,15 @@
     </div>
     <el-dialog v-model="showAdd" :title="editing?'编辑医生':'添加医生'" width="500px" append-to-body>
         <el-form :model="form" label-width="80px">
+            <el-form-item label="头像">
+                <AvatarUploader
+                    v-model="form.avatar"
+                    shape="rounded"
+                    :radius="14"
+                    :size="64"
+                    :fallback-text="(form.name || '医').charAt(0)"
+                />
+            </el-form-item>
             <el-form-item label="姓名">
                 <el-input v-model="form.name"/>
             </el-form-item>
@@ -98,6 +118,19 @@
     </el-dialog>
     <el-dialog v-model="detailVisible" title="医生详情" width="600px" append-to-body>
         <div v-if="detailDoctor">
+            <div class="detail-head">
+                <UserAvatar
+                    :src="detailDoctor.avatar"
+                    :text="(detailDoctor.name || '医').charAt(0)"
+                    :size="60"
+                    shape="rounded"
+                    :radius="16"
+                />
+                <div class="detail-head-meta">
+                    <div class="detail-name">{{ detailDoctor.name }}</div>
+                    <div class="detail-sub">{{ detailDoctor.title || '执业医师' }} · {{ departmentsMap[detailDoctor.deptId] || '-' }}</div>
+                </div>
+            </div>
             <el-descriptions :column="2" border>
                 <el-descriptions-item label="姓名">{{ detailDoctor.name }}</el-descriptions-item>
                 <el-descriptions-item label="职称">{{ detailDoctor.title }}</el-descriptions-item>
@@ -122,11 +155,13 @@ import {adminApi} from "@/api/admin";
 import {ElMessage, ElMessageBox} from "element-plus";
 import {DOCTOR_TITLES, GENDER_OPTIONS} from "@/constants/doctor";
 import type {Doctor} from "@/types/doctor";
+import UserAvatar from "@/components/UserAvatar.vue";
+import AvatarUploader from "@/components/AvatarUploader.vue";
 
 const tableData=ref([]),
     showAdd=ref(false),
     editing=ref<number|null>(null),
-    form=ref({name:'',username:'',password:'',title:'主治医师',deptId:1,gender:1,specialty:''}),
+    form=ref({name:'',username:'',password:'',title:'主治医师',deptId:1,gender:1,specialty:'',avatar:''}),
     departments=ref<{ id: number; name: string }[]>([]),
     keyword=ref(''),
     searchDeptId=ref<number|null>(null),
@@ -165,7 +200,7 @@ function search(){
 
 function openAdd(){
     editing.value=null;
-    form.value={name:'',username:'',password:'',title:'主治医师',deptId:1,gender:1,specialty:''};
+    form.value={name:'',username:'',password:'',title:'主治医师',deptId:1,gender:1,specialty:'',avatar:''};
     showAdd.value=true
 }
 
@@ -178,7 +213,8 @@ function edit(row:Doctor){
         title:row.title,
         deptId:row.deptId,
         gender:row.gender,
-        specialty:row.specialty
+        specialty:row.specialty,
+        avatar:row.avatar || ''
     };
     showAdd.value=true
 }
@@ -261,5 +297,21 @@ h2 {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+}
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.detail-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--sm-text);
+}
+.detail-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--sm-text-muted);
 }
 </style>

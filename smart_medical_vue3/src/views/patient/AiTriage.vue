@@ -122,10 +122,15 @@
       <div class="msg-scroll" ref="msgBox">
         <div class="msg-inner">
           <div v-for="(m, i) in renderedMessages" :key="i" class="msg-row" :class="m.role">
-            <div class="msg-avatar" :class="m.role">
-              <template v-if="m.role === 'user'">我</template>
+            <UserAvatar
+              v-if="m.role === 'user'"
+              :src="store.avatar"
+              text="我"
+              :size="36"
+              class="msg-avatar user"
+            />
+            <div v-else class="msg-avatar assistant">
               <svg
-                v-else
                 width="20"
                 height="20"
                 viewBox="0 0 24 24"
@@ -357,6 +362,8 @@ import { Plus, Delete, ChatLineSquare, ArrowRight, Promotion, Clock, Warning, In
 import { API_BASE_URL } from '@/api'
 import { patientApi } from '@/api/patient'
 import { getAuthByPath, clearAuthByPath } from '@/utils/auth'
+import { useUserStore } from '@/stores/user'
+import UserAvatar from '@/components/UserAvatar.vue'
 import {
   parseTriage,
   renderMarkdown,
@@ -383,6 +390,7 @@ interface AiHistoryItem {
 }
 
 const router = useRouter()
+const store = useUserStore()
 
 const WELCOME = '你好！我是 AI 智能导诊助手。请告诉我你的主要不适症状、持续时间或伴随表现，我会为你进行初步分析并推荐合适的就诊科室。'
 

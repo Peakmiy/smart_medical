@@ -28,7 +28,12 @@
         <div class="header-right">
           <el-dropdown trigger="click" @command="handleUserCommand">
             <div class="user-trigger">
-              <div class="user-avatar" :class="{ 'is-multi': avatarChar.length > 1 }">{{ avatarChar }}</div>
+              <UserAvatar
+                :src="store.avatar"
+                :text="avatarChar"
+                :size="32"
+                class="user-avatar"
+              />
               <div class="user-meta">
                 <span class="user-name">{{ displayName }}</span>
                 <span class="user-tag">用户端</span>
@@ -156,6 +161,7 @@ import {
   Menu
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import UserAvatar from '@/components/UserAvatar.vue'
 import {
   connectNotifications,
   disconnectNotifications,

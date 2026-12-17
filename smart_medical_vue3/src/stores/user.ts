@@ -33,6 +33,7 @@ export const useUserStore = defineStore('user', () => {
   const userRole = computed(() => auth.value.userRole)
   const userId = computed(() => auth.value.userId)
   const userName = computed(() => auth.value.userName)
+  const avatar = computed(() => auth.value.avatar)
   const isLoggedIn = computed(() => !!auth.value.token)
 
   const patientDisplayName = computed(() => formatPatientDisplayName(auth.value.userName))
@@ -55,11 +56,26 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  function setPatientProfileInfo(profile: { name?: string | null; phone?: string | null }) {
+  function setUserAvatar(nextAvatar?: string | null, targetRole?: Role) {
+    const r = targetRole || role.value
+    const normalized = String(nextAvatar || '').trim()
+    setAuth(r, { avatar: normalized })
+    if (role.value === r) {
+      auth.value = {
+        ...auth.value,
+        avatar: normalized
+      }
+    }
+  }
+
+  function setPatientProfileInfo(profile: { name?: string | null; phone?: string | null; avatar?: string | null }) {
     const realName = String(profile?.name || '').trim()
     patientHasRealName.value = !!realName
     const displayName = realName || formatDefaultPatientName(profile?.phone)
     setUserName(displayName, 'PATIENT')
+    if (profile && 'avatar' in profile) {
+      setUserAvatar(profile.avatar, 'PATIENT')
+    }
   }
 
   async function syncProfile(targetRole?: Role) {
@@ -89,6 +105,7 @@ export const useUserStore = defineStore('user', () => {
             if (docName) {
               setUserName(docName, 'DOCTOR')
             }
+            setUserAvatar(res.data.avatar, 'DOCTOR')
           }
         }
       } catch {
@@ -102,7 +119,14 @@ export const useUserStore = defineStore('user', () => {
     return task
   }
 
-  function login(data: { accessToken: string; refreshToken: string; userId: number; userName: string; role: string }) {
+  function login(data: {
+    accessToken: string
+    refreshToken: string
+    userId: number
+    userName: string
+    role: string
+    avatar?: string | null
+  }) {
     const r = data.role as Role
     role.value = r
     const normalizedName = r === 'PATIENT' ? formatPatientDisplayName(data.userName) : String(data.userName || '').trim()
@@ -111,7 +135,8 @@ export const useUserStore = defineStore('user', () => {
       refreshToken: data.refreshToken || '',
       userRole: data.role,
       userId: String(data.userId),
-      userName: normalizedName
+      userName: normalizedName,
+      avatar: String(data.avatar || '').trim()
     }
     if (r === 'PATIENT') {
       patientHasRealName.value = null
@@ -128,7 +153,7 @@ export const useUserStore = defineStore('user', () => {
     if (r === 'PATIENT') {
       patientHasRealName.value = null
     }
-    auth.value = { token: '', refreshToken: '', userRole: '', userId: '', userName: '' }
+    auth.value = { token: '', refreshToken: '', userRole: '', userId: '', userName: '', avatar: '' }
   }
 
   function logoutCurrent(options: { skipBackend?: boolean } = {}) {
@@ -141,7 +166,7 @@ export const useUserStore = defineStore('user', () => {
       clearAuth(r)
     }
     patientHasRealName.value = null
-    auth.value = { token: '', refreshToken: '', userRole: '', userId: '', userName: '' }
+    auth.value = { token: '', refreshToken: '', userRole: '', userId: '', userName: '', avatar: '' }
   }
 
   return {
@@ -150,6 +175,7 @@ export const useUserStore = defineStore('user', () => {
     userRole,
     userId,
     userName,
+    avatar,
     patientHasRealName,
     patientDisplayName,
     patientAvatarText,
@@ -161,6 +187,7 @@ export const useUserStore = defineStore('user', () => {
     logoutAll,
     refresh,
     setUserName,
+    setUserAvatar,
     setPatientProfileInfo,
     syncProfile
   }

@@ -1,9 +1,12 @@
 package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.example.smart_medical_system.common.AvatarUrlValidator;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.common.IdCardValidator;
 import com.example.smart_medical_system.common.ValidationConstants;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.LoginByCodeRequest;
@@ -22,6 +25,9 @@ import com.example.smart_medical_system.service.SmsCodeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
@@ -56,7 +62,7 @@ public class PatientServiceImpl implements PatientService {
         p.setStatus(1);
         patientMapper.insert(p);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
-        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
+        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT, p.getAvatar());
     }
 
     private void validateAccountForSmsScene(String phone, SmsCodeScene scene) {
@@ -96,7 +102,7 @@ public class PatientServiceImpl implements PatientService {
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         if (p.getStatus() == 0) throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
-        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
+        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT, p.getAvatar());
     }
 
     @Override
@@ -112,7 +118,7 @@ public class PatientServiceImpl implements PatientService {
             throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
         }
         String token = AuthContext.login(AuthContext.ROLE_PATIENT, p.getId());
-        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT);
+        return new LoginResponse(token, "", p.getId(), resolveDisplayName(p), AuthContext.ROLE_PATIENT, p.getAvatar());
     }
 
     private String resolveDisplayName(Patient p) {
@@ -139,6 +145,7 @@ public class PatientServiceImpl implements PatientService {
     }
 
     @Override
+    @Transactional
     public void updateProfile(Long patientId, PatientProfileUpdateRequest req) {
         if (req == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
@@ -151,29 +158,63 @@ public class PatientServiceImpl implements PatientService {
         // 仅白名单字段允许患者自行修改，严禁通过请求体篡改 phone / password / status / createTime
         Patient entity = new Patient();
         entity.setId(patientId);
+        boolean hasNonNullUpdate = false;
+        boolean clearIdCard = false;
+        boolean clearAvatar = false;
+
         if (req.getName() != null) {
             String trimmedName = req.getName().trim();
             if (trimmedName.isEmpty()) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "真实姓名不能为空");
             }
             entity.setName(trimmedName);
+            hasNonNullUpdate = true;
         }
         if (req.getGender() != null) {
             if (!GenderEnum.isValid(req.getGender())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
             }
             entity.setGender(req.getGender());
+            hasNonNullUpdate = true;
         }
         if (req.getAge() != null) {
             entity.setAge(req.getAge());
+            hasNonNullUpdate = true;
         }
-        if (req.getIdCard() != null && !req.getIdCard().isBlank()) {
-            entity.setIdCard(req.getIdCard().trim());
+        if (req.getIdCard() != null) {
+            String normalizedIdCard = IdCardValidator.normalizeAndValidate(req.getIdCard());
+            if (normalizedIdCard.isEmpty()) {
+                clearIdCard = true;
+            } else {
+                entity.setIdCard(normalizedIdCard);
+                hasNonNullUpdate = true;
+            }
         }
         if (req.getAvatar() != null) {
-            entity.setAvatar(req.getAvatar().trim());
+            String normalizedAvatar = AvatarUrlValidator.normalizeAndValidate(req.getAvatar());
+            if (normalizedAvatar.isEmpty()) {
+                clearAvatar = true;
+            } else {
+                entity.setAvatar(normalizedAvatar);
+                hasNonNullUpdate = true;
+            }
         }
-        patientMapper.updateById(entity);
+
+        if (hasNonNullUpdate || (!clearIdCard && !clearAvatar)) {
+            patientMapper.updateById(entity);
+        }
+        if (clearIdCard || clearAvatar) {
+            UpdateWrapper<Patient> uw = new UpdateWrapper<Patient>()
+                    .eq("id", patientId)
+                    .set("update_time", LocalDateTime.now());
+            if (clearIdCard) {
+                uw.set("id_card", null);
+            }
+            if (clearAvatar) {
+                uw.set("avatar", null);
+            }
+            patientMapper.update(null, uw);
+        }
     }
 
     @Override

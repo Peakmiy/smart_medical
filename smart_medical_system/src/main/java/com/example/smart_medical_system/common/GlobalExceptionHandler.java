@@ -25,6 +25,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
 import java.util.stream.Collectors;
@@ -121,6 +123,27 @@ public class GlobalExceptionHandler {
         log.warn("[MissingServletRequestParameterException] uri={} | message={}", request.getRequestURI(), msg);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(Result.fail(ErrorCode.BAD_REQUEST.getCode(), msg));
+    }
+
+    /**
+     * 缺少上传文件分片
+     */
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<Result<?>> handleMissingPart(MissingServletRequestPartException e, HttpServletRequest request) {
+        String msg = "请上传必要的文件参数：" + e.getRequestPartName();
+        log.warn("[MissingServletRequestPartException] uri={} | message={}", request.getRequestURI(), msg);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(Result.fail(ErrorCode.BAD_REQUEST.getCode(), msg));
+    }
+
+    /**
+     * 上传文件超出大小限制
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Result<?>> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException e, HttpServletRequest request) {
+        log.warn("[MaxUploadSizeExceededException] uri={} | message={}", request.getRequestURI(), e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(Result.fail(ErrorCode.BAD_REQUEST.getCode(), "上传文件大小超出限制"));
     }
 
     /**

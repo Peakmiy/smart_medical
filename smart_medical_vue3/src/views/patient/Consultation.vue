@@ -3,7 +3,16 @@
     <!-- 左侧问诊信息栏 -->
     <aside class="info-sidebar sm-surface-card">
       <div class="info-banner">
-        <div class="doc-badge-avatar">
+        <UserAvatar
+          v-if="doctorAvatar"
+          :src="doctorAvatar"
+          :text="(appointment?.doctorName || '医').charAt(0)"
+          :size="56"
+          shape="rounded"
+          :radius="16"
+          class="doc-badge-avatar"
+        />
+        <div v-else class="doc-badge-avatar">
           <DepartmentIcon icon-key="general-practice" :size="30" />
         </div>
         <h2>在线问诊</h2>
@@ -104,9 +113,13 @@
               class="msg-row"
               :class="m.senderType === 'PATIENT' ? 'is-me' : 'is-doc'"
             >
-              <div class="msg-avatar" :class="m.senderType === 'PATIENT' ? 'me' : 'doc'">
-                {{ m.senderType === 'PATIENT' ? '我' : '医' }}
-              </div>
+              <UserAvatar
+                :src="m.senderType === 'PATIENT' ? patientAvatar : doctorAvatar"
+                :text="m.senderType === 'PATIENT' ? '我' : (appointment?.doctorName || '医').charAt(0)"
+                :size="36"
+                class="msg-avatar"
+                :class="m.senderType === 'PATIENT' ? 'me' : 'doc'"
+              />
               <div class="msg-content">
                 <div class="msg-sender">{{ m.senderType === 'PATIENT' ? '我' : (appointment?.doctorName || '医生') }}</div>
                 <div class="msg-bubble">{{ m.content }}</div>
@@ -157,15 +170,22 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Document, Promotion } from '@element-plus/icons-vue'
 import DepartmentIcon from '@/components/DepartmentIcon.vue'
+import UserAvatar from '@/components/UserAvatar.vue'
 import { patientApi } from '@/api/patient'
 import { WS_BASE_URL, isHandledApiError, showApiError } from '@/api'
 import { getAuthByPath } from '@/utils/auth'
+import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
 const router = useRouter()
+const store = useUserStore()
 const appointmentId = Number(route.params.id)
 
 const appointment = ref<any>(null)
+const consultationDoctorAvatar = ref('')
+const consultationPatientAvatar = ref('')
+const doctorAvatar = computed(() => appointment.value?.doctorAvatar || consultationDoctorAvatar.value || '')
+const patientAvatar = computed(() => store.avatar || consultationPatientAvatar.value || '')
 const consultationId = ref<number | null>(null)
 const consultationStatus = ref<string>('IN_PROGRESS')
 const initError = ref('')
@@ -211,6 +231,8 @@ async function initConsultation() {
     if (consRes.data) {
       consultationId.value = consRes.data.id
       consultationStatus.value = consRes.data.status || 'IN_PROGRESS'
+      consultationDoctorAvatar.value = consRes.data.doctorAvatar || ''
+      consultationPatientAvatar.value = consRes.data.patientAvatar || ''
     }
     if (apptRes?.data) {
       appointment.value = apptRes.data

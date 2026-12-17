@@ -42,9 +42,13 @@
           class="msg-row"
           :class="m.senderType === 'DOCTOR' ? 'is-doctor' : 'is-patient'"
         >
-          <div class="msg-avatar" :class="m.senderType === 'DOCTOR' ? 'doc' : 'pat'">
-            {{ m.senderType === 'DOCTOR' ? '医' : getPatientAvatar(m) }}
-          </div>
+          <UserAvatar
+            :src="m.senderType === 'DOCTOR' ? doctorAvatar : patientAvatar"
+            :text="m.senderType === 'DOCTOR' ? '医' : getPatientAvatar(m)"
+            :size="34"
+            class="msg-avatar"
+            :class="m.senderType === 'DOCTOR' ? 'doc' : 'pat'"
+          />
           <div class="msg-body">
             <div class="msg-sender">{{ m.senderType === 'DOCTOR' ? '我（医生）' : getPatientDisplayName(m) }}</div>
             <div class="msg-bubble">{{ m.content }}</div>
@@ -235,7 +239,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -249,9 +253,12 @@ import {
 import { doctorApi } from '@/api/doctor'
 import { WS_BASE_URL, showApiError } from '@/api'
 import { getAuthByPath } from '@/utils/auth'
+import { useUserStore } from '@/stores/user'
+import UserAvatar from '@/components/UserAvatar.vue'
 
 const route = useRoute()
 const router = useRouter()
+const store = useUserStore()
 const appointmentId = Number(route.params.id)
 
 const activeTab = ref('record')
@@ -264,6 +271,9 @@ const finishing = ref(false)
 const chatBox = ref<HTMLElement | null>(null)
 const consultationId = ref<number | null>(null)
 const patientName = ref('')
+const patientAvatar = ref('')
+const consultationDoctorAvatar = ref('')
+const doctorAvatar = computed(() => store.avatar || consultationDoctorAvatar.value || '')
 const consultationStatus = ref<string>('IN_PROGRESS')
 const isCompleted = ref(false)
 const wsConnected = ref(false)
@@ -333,6 +343,8 @@ async function loadConsultation() {
     if (r.data) {
       consultationId.value = r.data.id
       patientName.value = String(r.data.patientName || '').trim()
+      patientAvatar.value = String(r.data.patientAvatar || '').trim()
+      consultationDoctorAvatar.value = String(r.data.doctorAvatar || '').trim()
       consultationStatus.value = r.data.status || 'IN_PROGRESS'
       isCompleted.value = consultationStatus.value === 'COMPLETED'
     }

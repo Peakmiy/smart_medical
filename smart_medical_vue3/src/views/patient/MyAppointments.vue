@@ -36,7 +36,14 @@
 
         <div class="card-body">
           <div class="doc-row">
-            <div class="doc-avatar">{{ (a.doctorName || '医').charAt(0) }}</div>
+            <UserAvatar
+              :src="a.doctorAvatar"
+              :text="(a.doctorName || '医').charAt(0)"
+              :size="46"
+              shape="rounded"
+              :radius="13"
+              class="doc-avatar"
+            />
             <div class="doc-info">
               <div class="doc-name">
                 {{ formatDoctorName(a.doctorName) }}
@@ -142,6 +149,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Calendar, ChatDotRound, Document, Clock } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
+import UserAvatar from '@/components/UserAvatar.vue'
 import { subscribeNotifications } from '@/utils/notificationSocket'
 
 const router = useRouter()

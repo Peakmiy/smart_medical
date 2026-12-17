@@ -87,6 +87,42 @@ class PatientServiceImplTest {
     }
 
     @Test
+    void updateProfile_validatesAndUppercasesIdCardAndSupportsClearingFields() {
+        Patient existing = new Patient();
+        existing.setId(12L);
+        when(patientMapper.selectById(12L)).thenReturn(existing);
+
+        PatientProfileUpdateRequest req = new PatientProfileUpdateRequest();
+        req.setIdCard("11010519491231002x");
+        req.setAvatar("");
+
+        patientService.updateProfile(12L, req);
+
+        ArgumentCaptor<Patient> captor = ArgumentCaptor.forClass(Patient.class);
+        verify(patientMapper).updateById(captor.capture());
+        assertEquals("11010519491231002X", captor.getValue().getIdCard());
+        assertNull(captor.getValue().getAvatar());
+        verify(patientMapper).update(isNull(), any());
+    }
+
+    @Test
+    void updateProfile_rejectsInvalidIdCardAndUnsafeAvatarUrl() {
+        Patient existing = new Patient();
+        existing.setId(12L);
+        when(patientMapper.selectById(12L)).thenReturn(existing);
+
+        PatientProfileUpdateRequest badIdReq = new PatientProfileUpdateRequest();
+        badIdReq.setIdCard("110105194912310021");
+        assertThrows(BusinessException.class, () -> patientService.updateProfile(12L, badIdReq));
+
+        PatientProfileUpdateRequest badAvatarReq = new PatientProfileUpdateRequest();
+        badAvatarReq.setAvatar("javascript:alert(1)");
+        assertThrows(BusinessException.class, () -> patientService.updateProfile(12L, badAvatarReq));
+
+        verify(patientMapper, never()).updateById(any(Patient.class));
+    }
+
+    @Test
     void changePassword_rejectsBlankOrShortNewPassword() {
         PasswordChangeRequest req = new PasswordChangeRequest();
         req.setOldPassword("123456");

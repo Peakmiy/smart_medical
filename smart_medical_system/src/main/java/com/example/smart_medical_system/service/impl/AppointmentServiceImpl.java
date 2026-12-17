@@ -296,8 +296,9 @@ public class AppointmentServiceImpl implements AppointmentService {
             Doctor doc = doctorMap.get(a.getDoctorId());
             String dName = doc == null ? null : doc.getName();
             String title = doc == null ? null : doc.getTitle();
+            String avatar = doc == null ? null : doc.getAvatar();
             String deptName = doc == null ? null : deptNameMap.get(doc.getDeptId());
-            return AppointmentVO.from(a, dName, title, deptName, resolvePayExpireTime(a));
+            return AppointmentVO.from(a, dName, title, deptName, resolvePayExpireTime(a), avatar);
         }).collect(Collectors.toList()));
         return voPage;
     }
@@ -345,6 +346,7 @@ public class AppointmentServiceImpl implements AppointmentService {
             if (p != null) {
                 appt.setPatientGender(p.getGender());
                 appt.setPatientAge(p.getAge());
+                appt.setPatientAvatar(p.getAvatar());
             }
         }
     }
@@ -414,10 +416,11 @@ public class AppointmentServiceImpl implements AppointmentService {
         Doctor doc = doctorMapper.selectById(appt.getDoctorId());
         String dName = doc == null ? null : doc.getName();
         String title = doc == null ? null : doc.getTitle();
+        String avatar = doc == null ? null : doc.getAvatar();
         String deptName = (doc != null && doc.getDeptId() != null)
                 ? loadDepartmentNameMap().get(doc.getDeptId())
                 : null;
-        return AppointmentVO.from(appt, dName, title, deptName, resolvePayExpireTime(appt));
+        return AppointmentVO.from(appt, dName, title, deptName, resolvePayExpireTime(appt), avatar);
     }
 
     private Map<Long, String> loadDepartmentNameMap() {

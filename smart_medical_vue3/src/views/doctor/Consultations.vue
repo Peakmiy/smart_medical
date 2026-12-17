@@ -45,7 +45,14 @@
         <el-table-column label="患者" min-width="200">
           <template #default="{ row }">
             <div class="patient-cell">
-              <div class="patient-avatar">{{ patientAvatarChar(row) }}</div>
+              <UserAvatar
+                :src="row.patientAvatar"
+                :text="patientAvatarChar(row)"
+                :size="36"
+                shape="rounded"
+                :radius="10"
+                class="patient-avatar"
+              />
               <div class="patient-info">
                 <span class="patient-name">{{ formatPatientName(row) }}</span>
                 <span v-if="formatPatientMeta(row)" class="patient-meta">
@@ -129,6 +136,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { doctorApi } from '@/api/doctor'
+import UserAvatar from '@/components/UserAvatar.vue'
 import { getLocalTodayStr } from '@/utils/scheduleCalendar'
 
 const router = useRouter()

@@ -2,7 +2,9 @@ package com.example.smart_medical_system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.example.smart_medical_system.common.AvatarUrlValidator;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
@@ -42,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -148,13 +151,15 @@ public class AdminServiceImpl implements AdminService {
         doctor.setTitle(req.getTitle() == null ? null : req.getTitle().trim());
         doctor.setSpecialty(req.getSpecialty() == null ? null : req.getSpecialty().trim());
         doctor.setIntro(req.getIntro() == null ? null : req.getIntro().trim());
-        doctor.setAvatar(req.getAvatar() == null ? null : req.getAvatar().trim());
+        String normalizedAvatar = AvatarUrlValidator.normalizeAndValidate(req.getAvatar());
+        doctor.setAvatar((normalizedAvatar == null || normalizedAvatar.isEmpty()) ? null : normalizedAvatar);
         doctor.setStatus(1);
         doctorMapper.insert(doctor);
         return doctor;
     }
 
     @Override
+    @Transactional
     public void updateDoctor(Long id, AdminDoctorRequest req) {
         Doctor existing = doctorMapper.selectById(id);
         if (existing == null) {
@@ -172,7 +177,11 @@ public class AdminServiceImpl implements AdminService {
         doctor.setTitle(req.getTitle() == null ? null : req.getTitle().trim());
         doctor.setSpecialty(req.getSpecialty() == null ? null : req.getSpecialty().trim());
         doctor.setIntro(req.getIntro() == null ? null : req.getIntro().trim());
-        doctor.setAvatar(req.getAvatar() == null ? null : req.getAvatar().trim());
+        String normalizedAvatar = AvatarUrlValidator.normalizeAndValidate(req.getAvatar());
+        boolean clearAvatar = normalizedAvatar != null && normalizedAvatar.isEmpty();
+        if (normalizedAvatar != null && !clearAvatar) {
+            doctor.setAvatar(normalizedAvatar);
+        }
         boolean passwordChanged = false;
         if (req.getPassword() != null && !req.getPassword().isBlank()) {
             String rawPassword = req.getPassword().trim();
@@ -183,6 +192,12 @@ public class AdminServiceImpl implements AdminService {
             passwordChanged = true;
         }
         doctorMapper.updateById(doctor);
+        if (clearAvatar) {
+            doctorMapper.update(null, new UpdateWrapper<Doctor>()
+                    .eq("id", id)
+                    .set("avatar", null)
+                    .set("update_time", LocalDateTime.now()));
+        }
         if (passwordChanged) {
             AuthContext.logoutAccount(AuthContext.ROLE_DOCTOR, id);
         }

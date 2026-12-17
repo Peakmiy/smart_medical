@@ -6,7 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
- * 患者预约列表返回视图对象，包含医生姓名和科室名称。
+ * 患者预约列表返回视图对象，包含医生姓名、头像和科室名称。
  */
 @Data
 public class AppointmentVO {
@@ -22,14 +22,20 @@ public class AppointmentVO {
     private LocalDateTime payExpireTime;
     private String doctorName;
     private String doctorTitle;
+    private String doctorAvatar;
     private String departmentName;
 
     public static AppointmentVO from(Appointment a, String doctorName, String doctorTitle, String departmentName) {
-        return from(a, doctorName, doctorTitle, departmentName, null);
+        return from(a, doctorName, doctorTitle, departmentName, null, null);
     }
 
     public static AppointmentVO from(Appointment a, String doctorName, String doctorTitle, String departmentName,
                                      LocalDateTime payExpireTime) {
+        return from(a, doctorName, doctorTitle, departmentName, payExpireTime, null);
+    }
+
+    public static AppointmentVO from(Appointment a, String doctorName, String doctorTitle, String departmentName,
+                                     LocalDateTime payExpireTime, String doctorAvatar) {
         AppointmentVO vo = new AppointmentVO();
         vo.setId(a.getId());
         vo.setPatientId(a.getPatientId());
@@ -43,6 +49,7 @@ public class AppointmentVO {
         vo.setPayExpireTime(payExpireTime);
         vo.setDoctorName(doctorName);
         vo.setDoctorTitle(doctorTitle);
+        vo.setDoctorAvatar(doctorAvatar);
         vo.setDepartmentName(departmentName);
         return vo;
     }

@@ -11,7 +11,18 @@
       <!-- 左侧名片预览 -->
       <aside class="preview-card sm-surface-card">
         <div class="preview-banner">
-          <div class="doc-avatar">{{ (form.name.trim() || '医').charAt(0) }}</div>
+          <div class="doc-avatar-wrap">
+            <AvatarUploader
+              v-model="form.avatar"
+              variant="banner"
+              shape="rounded"
+              :radius="20"
+              :size="76"
+              :fallback-text="(form.name.trim() || '医').charAt(0)"
+              @uploaded="persistAvatar"
+              @removed="() => persistAvatar('')"
+            />
+          </div>
           <h2>{{ form.name.trim() || '未设置姓名' }}</h2>
           <span class="title-pill">{{ form.title || '执业医师' }}</span>
         </div>
@@ -36,6 +47,18 @@
           </div>
 
           <el-form ref="formRef" :model="form" :rules="formRules" label-width="96px" class="doc-form">
+            <el-form-item label="医生头像">
+              <AvatarUploader
+                v-model="form.avatar"
+                variant="form"
+                shape="rounded"
+                :radius="16"
+                :size="60"
+                :fallback-text="(form.name.trim() || '医').charAt(0)"
+                @uploaded="persistAvatar"
+                @removed="() => persistAvatar('')"
+              />
+            </el-form-item>
             <el-form-item label="姓名" prop="name">
               <el-input v-model="form.name" placeholder="请输入医生姓名" maxlength="50" />
             </el-form-item>
@@ -135,12 +158,14 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { showApiError } from '@/api'
 import { doctorApi } from '@/api/doctor'
 import { useUserStore } from '@/stores/user'
+import AvatarUploader from '@/components/AvatarUploader.vue'
 
 const router = useRouter()
 const store = useUserStore()
 const formRef = ref<FormInstance>()
 const pwdFormRef = ref<FormInstance>()
-const form = ref({ name: '', title: '', specialty: '', intro: '' })
+const savedAvatar = ref('')
+const form = ref({ name: '', title: '', specialty: '', intro: '', avatar: '' })
 const formRules: FormRules = {
   name: [
     {
@@ -199,15 +224,33 @@ async function load() {
   const r = await doctorApi.getProfile()
   if (r.data) {
     const docName = String(r.data.name || '').trim()
+    const docAvatar = String(r.data.avatar || '').trim()
+    savedAvatar.value = docAvatar
     Object.assign(form.value, {
       name: docName,
       title: r.data.title || '',
       specialty: r.data.specialty || '',
-      intro: r.data.intro || ''
+      intro: r.data.intro || '',
+      avatar: docAvatar
     })
     if (docName) {
       store.setUserName(docName, 'DOCTOR')
     }
+    store.setUserAvatar(docAvatar, 'DOCTOR')
+  }
+}
+
+async function persistAvatar(nextUrl: string) {
+  const prevUrl = savedAvatar.value
+  try {
+    await doctorApi.updateProfile({ avatar: nextUrl })
+    savedAvatar.value = nextUrl
+    form.value.avatar = nextUrl
+    store.setUserAvatar(nextUrl, 'DOCTOR')
+    ElMessage.success(nextUrl ? '头像已更新' : '已恢复默认头像')
+  } catch (e: any) {
+    form.value.avatar = prevUrl
+    showApiError(e, '头像保存失败')
   }
 }
 
@@ -227,9 +270,12 @@ async function save() {
     await doctorApi.updateProfile({
       name: trimmedName,
       specialty: form.value.specialty,
-      intro: form.value.intro
+      intro: form.value.intro,
+      avatar: form.value.avatar
     })
+    savedAvatar.value = form.value.avatar
     store.setUserName(trimmedName, 'DOCTOR')
+    store.setUserAvatar(form.value.avatar, 'DOCTOR')
     ElMessage.success('个人资料保存成功')
   } catch (e: any) {
     showApiError(e, '个人资料保存失败')
@@ -293,18 +339,10 @@ onMounted(load)
   text-align: center;
 }
 
-.doc-avatar {
-  width: 72px;
-  height: 72px;
-  border-radius: 20px;
-  margin: 0 auto 12px;
-  background: rgba(255, 255, 255, 0.18);
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  font-size: 28px;
-  font-weight: 700;
+.doc-avatar-wrap {
   display: flex;
-  align-items: center;
   justify-content: center;
+  margin-bottom: 12px;
 }
 
 .preview-banner h2 {

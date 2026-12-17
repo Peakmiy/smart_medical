@@ -263,12 +263,21 @@ public class ConsultationServiceImpl implements ConsultationService {
     }
 
     private void fillPatientName(Consultation c) {
-        if (c == null || c.getPatientId() == null) return;
-        Patient patient = patientMapper.selectById(c.getPatientId());
-        c.setPatientName(resolvePatientDisplayName(patient, c.getPatientId()));
-        if (patient != null) {
-            c.setPatientGender(patient.getGender());
-            c.setPatientAge(patient.getAge());
+        if (c == null) return;
+        if (c.getPatientId() != null) {
+            Patient patient = patientMapper.selectById(c.getPatientId());
+            c.setPatientName(resolvePatientDisplayName(patient, c.getPatientId()));
+            if (patient != null) {
+                c.setPatientGender(patient.getGender());
+                c.setPatientAge(patient.getAge());
+                c.setPatientAvatar(patient.getAvatar());
+            }
+        }
+        if (c.getDoctorId() != null) {
+            Doctor doctor = doctorMapper.selectById(c.getDoctorId());
+            if (doctor != null) {
+                c.setDoctorAvatar(doctor.getAvatar());
+            }
         }
     }
 
@@ -289,6 +298,21 @@ public class ConsultationServiceImpl implements ConsultationService {
                 }
             }
         }
+        Set<Long> doctorIds = list.stream()
+                .map(Consultation::getDoctorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Doctor> doctorMap = new HashMap<>();
+        if (!doctorIds.isEmpty()) {
+            List<Doctor> doctors = doctorMapper.selectBatchIds(doctorIds);
+            if (doctors != null) {
+                for (Doctor d : doctors) {
+                    if (d != null && d.getId() != null) {
+                        doctorMap.put(d.getId(), d);
+                    }
+                }
+            }
+        }
         for (Consultation c : list) {
             Long pid = c.getPatientId();
             Patient p = pid == null ? null : patientMap.get(pid);
@@ -296,6 +320,11 @@ public class ConsultationServiceImpl implements ConsultationService {
             if (p != null) {
                 c.setPatientGender(p.getGender());
                 c.setPatientAge(p.getAge());
+                c.setPatientAvatar(p.getAvatar());
+            }
+            Doctor d = c.getDoctorId() == null ? null : doctorMap.get(c.getDoctorId());
+            if (d != null) {
+                c.setDoctorAvatar(d.getAvatar());
             }
         }
     }

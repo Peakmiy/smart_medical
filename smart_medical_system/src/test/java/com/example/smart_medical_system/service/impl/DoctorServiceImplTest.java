@@ -100,4 +100,20 @@ class DoctorServiceImplTest {
         assertEquals(ErrorCode.DOCTOR_NOT_FOUND.getCode(), ex.getCode());
         verify(doctorMapper, never()).updateById(any(Doctor.class));
     }
+
+    @Test
+    void updateProfile_supportsClearingAvatarAndRejectsUnsafeAvatarUrl() {
+        Doctor existing = new Doctor();
+        existing.setId(5L);
+        when(doctorMapper.selectById(5L)).thenReturn(existing);
+
+        DoctorProfileUpdateRequest clearReq = new DoctorProfileUpdateRequest();
+        clearReq.setAvatar("");
+        doctorService.updateProfile(5L, clearReq);
+        verify(doctorMapper).update(isNull(), any());
+
+        DoctorProfileUpdateRequest unsafeReq = new DoctorProfileUpdateRequest();
+        unsafeReq.setAvatar("javascript:alert(1)");
+        assertThrows(BusinessException.class, () -> doctorService.updateProfile(5L, unsafeReq));
+    }
 }

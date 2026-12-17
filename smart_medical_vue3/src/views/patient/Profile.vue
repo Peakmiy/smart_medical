@@ -15,7 +15,16 @@
       <!-- 左侧：用户概览与统计卡片 -->
       <aside class="profile-summary sm-surface-card">
         <div class="summary-banner">
-          <div class="avatar-circle" :class="{ 'is-multi': avatarText.length > 1 }">{{ avatarText }}</div>
+          <div class="summary-avatar-wrap">
+            <AvatarUploader
+              v-model="editForm.avatar"
+              variant="banner"
+              :size="76"
+              :fallback-text="avatarText"
+              @uploaded="persistAvatar"
+              @removed="() => persistAvatar('')"
+            />
+          </div>
           <h2>{{ summaryName }}</h2>
           <p>{{ profile.phone || '-' }}</p>
         </div>
@@ -67,12 +76,45 @@
             label-position="left"
             class="profile-form"
           >
+            <el-form-item label="个人头像">
+              <AvatarUploader
+                v-model="editForm.avatar"
+                variant="form"
+                :size="60"
+                :fallback-text="avatarText"
+                @uploaded="persistAvatar"
+                @removed="() => persistAvatar('')"
+              />
+            </el-form-item>
+
             <el-form-item label="绑定手机号">
               <el-input :model-value="profile.phone || '-'" disabled />
             </el-form-item>
 
             <el-form-item label="真实姓名" prop="name">
               <el-input v-model="editForm.name" placeholder="请输入您的真实姓名" maxlength="50" clearable />
+            </el-form-item>
+
+            <el-form-item label="身份证号" prop="idCard">
+              <div v-if="hasSavedIdCard && !editingIdCard" class="idcard-readonly-row">
+                <el-input :model-value="profile.idCard" disabled class="idcard-mono-input" />
+                <el-button plain type="primary" @click="startEditIdCard">修改</el-button>
+              </div>
+              <div v-else class="idcard-edit-wrap">
+                <div class="idcard-input-row">
+                  <el-input
+                    v-model="editForm.idCard"
+                    placeholder="选填，请输入 18 位居民身份证号"
+                    maxlength="18"
+                    clearable
+                    class="idcard-mono-input"
+                  />
+                  <el-button v-if="hasSavedIdCard" plain @click="cancelEditIdCard">取消</el-button>
+                </div>
+                <div class="field-hint">
+                  {{ hasSavedIdCard ? '请输入新的 18 位身份证号，留空保存可清除已填信息' : '身份证号仅用于实名就诊核验，保存后将自动脱敏展示' }}
+                </div>
+              </div>
             </el-form-item>
 
             <el-form-item label="性别">
@@ -211,17 +253,23 @@ import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
 import { useUserStore } from '@/stores/user'
 import { formatDefaultPatientName, getPatientAvatarText } from '@/utils/userDisplay'
+import { isValidIdCard } from '@/utils/idCard'
+import AvatarUploader from '@/components/AvatarUploader.vue'
 
 const store = useUserStore()
 const router = useRouter()
 const formRef = ref<FormInstance>()
 
 const profile = ref<any>({})
-const editForm = ref<{ name: string; gender: number; age: number | undefined }>({
+const editingIdCard = ref(false)
+const editForm = ref<{ name: string; gender: number; age: number | undefined; idCard: string; avatar: string }>({
   name: '',
   gender: 1,
-  age: undefined
+  age: undefined,
+  idCard: '',
+  avatar: ''
 })
+const hasSavedIdCard = computed(() => Boolean(String(profile.value.idCard || '').trim()))
 const formRules: FormRules = {
   name: [
     {
@@ -232,6 +280,27 @@ const formRules: FormRules = {
         } else {
           callback()
         }
+      },
+      trigger: ['blur', 'change']
+    }
+  ],
+  idCard: [
+    {
+      validator: (_rule, value, callback) => {
+        if (hasSavedIdCard.value && !editingIdCard.value) {
+          callback()
+          return
+        }
+        const trimmed = String(value || '').trim()
+        if (!trimmed) {
+          callback()
+          return
+        }
+        if (!isValidIdCard(trimmed)) {
+          callback(new Error('请输入有效的 18 位身份证号'))
+          return
+        }
+        callback()
       },
       trigger: ['blur', 'change']
     }
@@ -310,10 +379,13 @@ async function loadData() {
     if (profileRes.data) {
       profile.value = profileRes.data
       store.setPatientProfileInfo(profileRes.data)
+      editingIdCard.value = false
       editForm.value = {
         name: profileRes.data.name || '',
         gender: profileRes.data.gender || 1,
-        age: profileRes.data.age !== null && profileRes.data.age !== undefined ? Number(profileRes.data.age) : undefined
+        age: profileRes.data.age !== null && profileRes.data.age !== undefined ? Number(profileRes.data.age) : undefined,
+        idCard: '',
+        avatar: profileRes.data.avatar || ''
       }
     }
 
@@ -328,6 +400,32 @@ async function loadData() {
   }
 }
 
+function startEditIdCard() {
+  editForm.value.idCard = ''
+  editingIdCard.value = true
+  formRef.value?.clearValidate('idCard')
+}
+
+function cancelEditIdCard() {
+  editForm.value.idCard = ''
+  editingIdCard.value = false
+  formRef.value?.clearValidate('idCard')
+}
+
+async function persistAvatar(nextUrl: string) {
+  const prevUrl = profile.value.avatar || ''
+  try {
+    await patientApi.updateProfile({ avatar: nextUrl })
+    profile.value = { ...profile.value, avatar: nextUrl }
+    editForm.value.avatar = nextUrl
+    store.setUserAvatar(nextUrl, 'PATIENT')
+    ElMessage.success(nextUrl ? '头像已更新' : '已恢复默认头像')
+  } catch (e: any) {
+    editForm.value.avatar = prevUrl
+    showApiError(e, '头像保存失败')
+  }
+}
+
 async function save() {
   if (formRef.value) {
     const valid = await formRef.value.validate().catch(() => false)
@@ -339,15 +437,22 @@ async function save() {
     return
   }
   editForm.value.name = trimmedName
+  const payload: Record<string, any> = {
+    name: trimmedName,
+    gender: editForm.value.gender,
+    age: editForm.value.age,
+    avatar: editForm.value.avatar
+  }
+  if (!hasSavedIdCard.value || editingIdCard.value) {
+    payload.idCard = editForm.value.idCard.trim().toUpperCase()
+  }
   saving.value = true
   try {
-    await patientApi.updateProfile({
-      ...editForm.value,
-      name: trimmedName
-    })
+    await patientApi.updateProfile(payload)
     store.setPatientProfileInfo({
       name: trimmedName,
-      phone: profile.value.phone
+      phone: profile.value.phone,
+      avatar: editForm.value.avatar
     })
     ElMessage.success('个人资料已保存')
     await loadData()
@@ -537,22 +642,34 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-.avatar-circle {
-  width: 74px;
-  height: 74px;
-  border-radius: 50%;
-  margin: 0 auto 12px;
-  background: rgba(255, 255, 255, 0.2);
-  border: 2px solid rgba(255, 255, 255, 0.45);
+.summary-avatar-wrap {
   display: flex;
-  align-items: center;
   justify-content: center;
-  font-size: 28px;
-  font-weight: 700;
+  margin-bottom: 12px;
 }
 
-.avatar-circle.is-multi {
-  font-size: 22px;
+.idcard-readonly-row,
+.idcard-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.idcard-edit-wrap {
+  width: 100%;
+}
+
+.idcard-mono-input :deep(input) {
+  font-family: var(--sm-font-mono);
+  letter-spacing: 0.5px;
+}
+
+.field-hint {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--sm-text-muted);
+  line-height: 1.4;
 }
 
 .summary-banner h2 {

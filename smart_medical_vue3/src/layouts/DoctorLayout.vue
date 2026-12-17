@@ -32,9 +32,12 @@
 
     <div class="aside-footer">
       <div class="doctor-info" v-if="store.userName">
-        <el-avatar :size="36" class="doctor-avatar">
-          {{ store.userName ? store.userName.charAt(0) : '医' }}
-        </el-avatar>
+        <UserAvatar
+          :src="store.avatar"
+          :text="store.userName ? store.userName.charAt(0) : '医'"
+          :size="36"
+          class="doctor-avatar"
+        />
         <div class="doctor-meta">
           <div class="doctor-name">{{ store.userName }}</div>
           <div class="doctor-role">医生</div>
@@ -71,6 +74,7 @@ import { onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElNotification } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import UserAvatar from '@/components/UserAvatar.vue'
 import {
   connectNotifications,
   disconnectNotifications,
