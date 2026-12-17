@@ -25,6 +25,7 @@ import java.util.List;
 public class SaTokenConfig implements WebMvcConfigurer {
 
     private final InternalAiAuthInterceptor internalAiAuthInterceptor;
+    private final AppCorsProperties appCorsProperties;
 
     /** 保留 BCryptPasswordEncoder，完全兼容数据库中已有的密码哈希 */
     @Bean
@@ -36,7 +37,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
     @Bean
     public FilterRegistrationBean<CorsFilter> corsFilterRegistration() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
+        config.setAllowedOriginPatterns(appCorsProperties.getEffectiveAllowedOriginPatterns());
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);

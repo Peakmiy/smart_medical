@@ -90,7 +90,9 @@ public class SmsCodeServiceImpl implements SmsCodeService {
         );
         // 重新发码后清理当前场景旧的失败计数
         stringRedisTemplate.delete(buildVerifyFailKey(effectiveScene, phone));
-        System.out.println("=== Verification code [" + effectiveScene.name() + "] for " + phone + ": " + code + " ===");
+        if (smsCodeProperties.isDebugLogEnabled()) {
+            log.info("Verification code [{}] for {}: {}", effectiveScene.name(), phone, code);
+        }
     }
 
     @Override

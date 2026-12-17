@@ -15,13 +15,13 @@ import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
-import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
 import com.example.smart_medical_system.service.AppointmentStockService;
+import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -57,7 +57,7 @@ class AppointmentServiceImplTest {
     @Mock
     private DoctorMapper doctorMapper;
     @Mock
-    private DepartmentMapper departmentMapper;
+    private DepartmentCacheService departmentCacheService;
     @Mock
     private ConsultationMapper consultationMapper;
     @Mock
@@ -95,7 +95,7 @@ class AppointmentServiceImplTest {
                 appointmentMapper,
                 scheduleMapper,
                 doctorMapper,
-                departmentMapper,
+                departmentCacheService,
                 consultationMapper,
                 patientMapper,
                 scheduleCacheService,

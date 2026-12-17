@@ -1,7 +1,11 @@
 package com.example.smart_medical_system.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.example.smart_medical_system.dto.AdminDepartmentRequest;
+import com.example.smart_medical_system.dto.AdminDoctorRequest;
 import com.example.smart_medical_system.dto.AdminLoginRequest;
+import com.example.smart_medical_system.dto.AdminMedicineRequest;
+import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.dto.LoginResponse;
@@ -9,6 +13,7 @@ import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.entity.Schedule;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -20,29 +25,33 @@ public interface AdminService {
 
     Page<Department> listDepartments(int page, int size, String keyword);
 
-    Department addDepartment(Department dept);
+    Department addDepartment(AdminDepartmentRequest req);
 
-    void updateDepartment(Department dept);
+    void updateDepartment(Long id, AdminDepartmentRequest req);
 
     void deleteDepartment(Long id);
 
-    Doctor addDoctor(Doctor doctor);
+    Doctor addDoctor(AdminDoctorRequest req);
 
-    void updateDoctor(Long id, Doctor doctor);
+    void updateDoctor(Long id, AdminDoctorRequest req);
 
     void toggleDoctorStatus(Long id);
 
     void togglePatientStatus(Long id);
 
-    Medicine addMedicine(Medicine m);
+    Medicine addMedicine(AdminMedicineRequest req);
 
-    void updateMedicine(Long id, Medicine m);
+    void updateMedicine(Long id, AdminMedicineRequest req);
 
     void deleteMedicine(Long id);
 
     Page<Medicine> listMedicines(int page, int size, String keyword);
 
     Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, int page, int size);
+
+    Schedule addSchedule(AdminScheduleRequest req);
+
+    void updateSchedule(Long id, AdminScheduleRequest req);
 
     void deleteSchedule(Long id);
 

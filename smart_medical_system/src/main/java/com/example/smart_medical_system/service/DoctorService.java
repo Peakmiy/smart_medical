@@ -28,5 +28,13 @@ public interface DoctorService {
 
     Page<Doctor> page(int page, int size, Long deptId, String keyword);
 
+    List<Doctor> listActiveByDept(Long deptId);
+
+    Doctor getById(Long id);
+
+    Page<Doctor> listActive(int page, int size);
+
+    List<Doctor> searchActive(String keyword);
+
     List<Integer> getAppointmentTrend(Long doctorId);
 }

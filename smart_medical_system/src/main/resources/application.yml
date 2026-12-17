@@ -13,9 +13,9 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   data:
     redis:
-      host: 192.168.220.128
-      port: 6379
-      password: 123321
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:123321}
       database: 0
       timeout: 3000ms
       lettuce:
@@ -91,6 +91,16 @@ sms:
     send-phone-daily-max: 10        # 单手机号每日最大发送次数（24 小时窗口），默认 10 次
     send-ip-window-seconds: 60      # 单 IP 发码限流窗口（秒），默认 60 秒
     send-ip-max-requests: 10      # 单 IP 发码限流窗口内最大请求次数，默认 10 次
+    debug-log-enabled: ${SMS_DEBUG_LOG_ENABLED:true} # 开发/演示环境打印模拟验证码日志，生产环境设为 false
+
+# HTTP 与 WebSocket 跨域白名单（生产环境按实际域名配置）
+app:
+  cors:
+    allowed-origin-patterns:
+      - http://localhost:5173
+      - http://127.0.0.1:5173
+      - http://localhost:4173
+      - http://127.0.0.1:4173
 
 # 日志
 logging:

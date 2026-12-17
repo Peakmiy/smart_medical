@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.entity.Appointment;
@@ -209,5 +210,52 @@ class AdminServiceScheduleTest {
         assertEquals(2, resp.getSkippedCount());
         assertEquals(List.of(2L, 3L), resp.getSkippedIds());
         verify(appointmentStockService).evictBatchAfterCommit(List.of(1L));
+    }
+
+    @Test
+    void addSchedule_validatesAndInsertsScheduleWithCacheSync() {
+        Doctor doc = new Doctor();
+        doc.setId(7L);
+        when(doctorMapper.selectById(7L)).thenReturn(doc);
+        when(scheduleMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        doAnswer(inv -> {
+            Schedule s = inv.getArgument(0);
+            s.setId(88L);
+            return 1;
+        }).when(scheduleMapper).insert(any(Schedule.class));
+
+        AdminScheduleRequest req = new AdminScheduleRequest();
+        req.setDoctorId(7L);
+        req.setScheduleDate(LocalDate.now().plusDays(1));
+        req.setPeriod("AM");
+        req.setMaxPatients(25);
+
+        Schedule created = adminService.addSchedule(req);
+
+        assertEquals(88L, created.getId());
+        assertEquals(0, created.getReservedCount());
+        assertEquals(25, created.getMaxPatients());
+        assertEquals(1, created.getStatus());
+        verify(scheduleCacheService).evict(7L, req.getScheduleDate());
+        verify(appointmentStockService).syncAfterCommit(88L);
+    }
+
+    @Test
+    void updateSchedule_rejectsMaxPatientsLessThanReservedCount() {
+        Schedule before = new Schedule();
+        before.setId(50L);
+        before.setDoctorId(7L);
+        before.setScheduleDate(LocalDate.now().plusDays(1));
+        before.setPeriod("AM");
+        before.setMaxPatients(20);
+        before.setReservedCount(8);
+        when(scheduleMapper.selectById(50L)).thenReturn(before);
+
+        AdminScheduleRequest req = new AdminScheduleRequest();
+        req.setMaxPatients(5);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> adminService.updateSchedule(50L, req));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        verify(scheduleMapper, never()).updateById(any(Schedule.class));
     }
 }

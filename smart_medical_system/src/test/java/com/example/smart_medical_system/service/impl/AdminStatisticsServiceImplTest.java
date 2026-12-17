@@ -3,11 +3,13 @@ package com.example.smart_medical_system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.example.smart_medical_system.dto.AdminStatisticsOverviewVO;
-import com.example.smart_medical_system.entity.Appointment;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.AppointmentSummaryStats;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.DailyAppointmentStat;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.DepartmentAppointmentStat;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.DepartmentScheduleLoadStat;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
-import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.AiDiagnosisMapper;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
@@ -26,12 +28,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,13 +66,11 @@ class AdminStatisticsServiceImplTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(config, "");
         TableInfoHelper.initTableInfo(assistant, Department.class);
         TableInfoHelper.initTableInfo(assistant, Doctor.class);
-        TableInfoHelper.initTableInfo(assistant, Schedule.class);
-        TableInfoHelper.initTableInfo(assistant, Appointment.class);
         TableInfoHelper.initTableInfo(assistant, Consultation.class);
     }
 
     @Test
-    void getOverview_aggregatesMetricsDepartmentsAndTrends() {
+    void getOverview_aggregatesMetricsDepartmentsAndTrendsViaSqlQueries() {
         LocalDate today = LocalDate.now();
 
         Department dept1 = new Department();
@@ -98,40 +99,34 @@ class AdminStatisticsServiceImplTest {
         disabledDoc.setTitle("主治医师");
         disabledDoc.setStatus(0);
 
-        Appointment completed = new Appointment();
-        completed.setId(1L);
-        completed.setDoctorId(10L);
-        completed.setAppointmentDate(today.minusDays(1));
-        completed.setPeriod("AM");
-        completed.setStatus("COMPLETED");
-        completed.setPayTime(LocalDateTime.now().minusDays(2));
-
-        Appointment paidToday = new Appointment();
-        paidToday.setId(2L);
-        paidToday.setDoctorId(10L);
-        paidToday.setAppointmentDate(today);
-        paidToday.setPeriod("PM");
-        paidToday.setStatus("PAID");
-        paidToday.setPayTime(LocalDateTime.now().minusHours(2));
-
-        Appointment unpaid = new Appointment();
-        unpaid.setId(3L);
-        unpaid.setDoctorId(11L);
-        unpaid.setAppointmentDate(today.plusDays(1));
-        unpaid.setPeriod("AM");
-        unpaid.setStatus("UNPAID");
-
-        Schedule sch1 = new Schedule();
-        sch1.setDoctorId(10L);
-        sch1.setScheduleDate(today);
-        sch1.setMaxPatients(20);
-        sch1.setReservedCount(5);
-        sch1.setStatus(1);
+        AppointmentSummaryStats summaryStats = new AppointmentSummaryStats(
+                3L, // total
+                2L, // paid
+                1L, // completed
+                0L, // inProgress
+                1L, // unpaid
+                0L, // cancelled
+                1L, // paidWaiting
+                1L, // today
+                2L, // am
+                1L  // pm
+        );
 
         when(departmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(dept1, dept2));
         when(doctorMapper.selectList(null)).thenReturn(List.of(doc1, doc2, disabledDoc));
-        when(appointmentMapper.selectList(null)).thenReturn(List.of(completed, paidToday, unpaid));
-        when(scheduleMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(sch1));
+        when(appointmentMapper.selectSummaryStats(today)).thenReturn(summaryStats);
+        when(appointmentMapper.selectDailyTrend(today.minusDays(6), today.plusDays(7))).thenReturn(List.of(
+                new DailyAppointmentStat(today.minusDays(1), 1, 1, 1),
+                new DailyAppointmentStat(today, 1, 1, 0),
+                new DailyAppointmentStat(today.plusDays(1), 1, 0, 0)
+        ));
+        when(appointmentMapper.selectDepartmentStats()).thenReturn(List.of(
+                new DepartmentAppointmentStat(1L, 2L, 2L),
+                new DepartmentAppointmentStat(2L, 1L, 0L)
+        ));
+        when(scheduleMapper.selectUpcomingLoadByDepartment(today, today.plusDays(6))).thenReturn(List.of(
+                new DepartmentScheduleLoadStat(1L, 20, 5)
+        ));
         when(patientMapper.selectCount(null)).thenReturn(15L);
         when(medicineMapper.selectCount(null)).thenReturn(40L);
         when(consultationMapper.selectCount(null)).thenReturn(8L);
@@ -139,6 +134,10 @@ class AdminStatisticsServiceImplTest {
         when(aiDiagnosisMapper.selectCount(null)).thenReturn(24L);
 
         AdminStatisticsOverviewVO vo = adminStatisticsService.getOverview("recent");
+
+        // 确认不再全表拉取 appointment 和 schedule 实体列表
+        verify(appointmentMapper, never()).selectList(any());
+        verify(scheduleMapper, never()).selectList(any());
 
         assertEquals("recent", vo.getRange());
         assertEquals(3, vo.getSummary().getTotalAppointments());
@@ -168,8 +167,11 @@ class AdminStatisticsServiceImplTest {
     void getOverview_handlesEmptyDatabaseAndRangeModes() {
         when(departmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
         when(doctorMapper.selectList(null)).thenReturn(Collections.emptyList());
-        when(appointmentMapper.selectList(null)).thenReturn(Collections.emptyList());
-        when(scheduleMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(appointmentMapper.selectSummaryStats(any(LocalDate.class))).thenReturn(null);
+        when(appointmentMapper.selectDailyTrend(any(LocalDate.class), any(LocalDate.class))).thenReturn(Collections.emptyList());
+        when(appointmentMapper.selectDepartmentStats()).thenReturn(Collections.emptyList());
+        when(scheduleMapper.selectUpcomingLoadByDepartment(any(LocalDate.class), any(LocalDate.class)))
+                .thenReturn(Collections.emptyList());
         when(patientMapper.selectCount(null)).thenReturn(0L);
         when(medicineMapper.selectCount(null)).thenReturn(0L);
         when(consultationMapper.selectCount(null)).thenReturn(0L);

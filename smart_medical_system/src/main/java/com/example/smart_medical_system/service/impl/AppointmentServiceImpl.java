@@ -20,7 +20,6 @@ import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.ConsultationStatus;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
-import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
@@ -28,6 +27,7 @@ import com.example.smart_medical_system.service.AppointmentDelayQueueService;
 import com.example.smart_medical_system.service.AppointmentLockService;
 import com.example.smart_medical_system.service.AppointmentService;
 import com.example.smart_medical_system.service.AppointmentStockService;
+import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
@@ -57,7 +57,7 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final AppointmentMapper appointmentMapper;
     private final ScheduleMapper scheduleMapper;
     private final DoctorMapper doctorMapper;
-    private final DepartmentMapper departmentMapper;
+    private final DepartmentCacheService departmentCacheService;
     private final ConsultationMapper consultationMapper;
     private final PatientMapper patientMapper;
     private final ScheduleCacheService scheduleCacheService;
@@ -289,16 +289,8 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
         List<Long> doctorIds = records.stream().map(Appointment::getDoctorId).distinct().collect(Collectors.toList());
         Map<Long, Doctor> doctorMap = doctorMapper.selectBatchIds(doctorIds).stream()
-                .collect(Collectors.toMap(Doctor::getId, d -> d));
-        Map<Long, String> deptNameMap = new HashMap<>();
-        doctorMap.values().stream()
-                .map(Doctor::getDeptId)
-                .filter(java.util.Objects::nonNull)
-                .distinct()
-                .forEach(deptId -> {
-                    Department d = departmentMapper.selectById(deptId);
-                    if (d != null) deptNameMap.put(deptId, d.getName());
-                });
+                .collect(Collectors.toMap(Doctor::getId, d -> d, (a, b) -> a));
+        Map<Long, String> deptNameMap = loadDepartmentNameMap();
         Page<AppointmentVO> voPage = new Page<>(p.getCurrent(), p.getSize(), p.getTotal());
         voPage.setRecords(records.stream().map(a -> {
             Doctor doc = doctorMap.get(a.getDoctorId());
@@ -422,12 +414,24 @@ public class AppointmentServiceImpl implements AppointmentService {
         Doctor doc = doctorMapper.selectById(appt.getDoctorId());
         String dName = doc == null ? null : doc.getName();
         String title = doc == null ? null : doc.getTitle();
-        String deptName = null;
-        if (doc != null && doc.getDeptId() != null) {
-            Department dept = departmentMapper.selectById(doc.getDeptId());
-            if (dept != null) deptName = dept.getName();
-        }
+        String deptName = (doc != null && doc.getDeptId() != null)
+                ? loadDepartmentNameMap().get(doc.getDeptId())
+                : null;
         return AppointmentVO.from(appt, dName, title, deptName, resolvePayExpireTime(appt));
+    }
+
+    private Map<Long, String> loadDepartmentNameMap() {
+        List<Department> all = departmentCacheService.getAllDepartments();
+        if (all == null || all.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>(all.size());
+        for (Department d : all) {
+            if (d != null && d.getId() != null) {
+                map.put(d.getId(), d.getName());
+            }
+        }
+        return map;
     }
 
     @Override

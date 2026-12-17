@@ -1,7 +1,9 @@
 package com.example.smart_medical_system.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.example.smart_medical_system.common.IdCardMaskSerializer;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import lombok.Data;
 import java.time.LocalDateTime;
 
@@ -16,6 +18,7 @@ public class Patient {
     private String name;
     private Integer gender;
     private Integer age;
+    @JsonSerialize(using = IdCardMaskSerializer.class)
     private String idCard;
     private String avatar;
     private Integer status;

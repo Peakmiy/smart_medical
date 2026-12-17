@@ -8,11 +8,13 @@ import com.example.smart_medical_system.dto.AdminStatisticsOverviewVO.StatusItem
 import com.example.smart_medical_system.dto.AdminStatisticsOverviewVO.Summary;
 import com.example.smart_medical_system.dto.AdminStatisticsOverviewVO.TitleItem;
 import com.example.smart_medical_system.dto.AdminStatisticsOverviewVO.TrendPoint;
-import com.example.smart_medical_system.entity.Appointment;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.AppointmentSummaryStats;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.DailyAppointmentStat;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.DepartmentAppointmentStat;
+import com.example.smart_medical_system.dto.StatisticsAggregationDTO.DepartmentScheduleLoadStat;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
-import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.ConsultationStatus;
 import com.example.smart_medical_system.enums.PeriodEnum;
@@ -59,59 +61,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
     public AdminStatisticsOverviewVO getOverview(String range) {
         String normalizedRange = normalizeRange(range);
         LocalDate today = LocalDate.now();
-
-        List<Department> departments = safeList(departmentMapper.selectList(
-                new LambdaQueryWrapper<Department>().orderByAsc(Department::getSortOrder, Department::getId)));
-        List<Doctor> doctors = safeList(doctorMapper.selectList(null));
-        List<Appointment> appointments = safeList(appointmentMapper.selectList(null));
-
         LocalDate upcomingEnd = today.plusDays(6);
-        List<Schedule> upcomingSchedules = safeList(scheduleMapper.selectList(
-                new LambdaQueryWrapper<Schedule>()
-                        .ge(Schedule::getScheduleDate, today)
-                        .le(Schedule::getScheduleDate, upcomingEnd)
-                        .eq(Schedule::getStatus, 1)));
-
-        long patientCount = safeCount(patientMapper.selectCount(null));
-        long medicineCount = safeCount(medicineMapper.selectCount(null));
-        long consultationCount = safeCount(consultationMapper.selectCount(null));
-        long completedConsultationCount = safeCount(consultationMapper.selectCount(
-                new LambdaQueryWrapper<Consultation>().eq(Consultation::getStatus, ConsultationStatus.COMPLETED.getCode())));
-        long aiDiagnosisCount = safeCount(aiDiagnosisMapper.selectCount(null));
-
-        // 1. 医生与科室映射、职称统计
-        Map<Long, Long> doctorDeptMap = new HashMap<>(doctors.size());
-        Map<Long, Integer> deptActiveDoctorCount = new HashMap<>();
-        Map<String, Long> titleCounts = new LinkedHashMap<>();
-        long activeDoctorCount = 0;
-
-        for (Doctor doc : doctors) {
-            if (doc.getId() != null && doc.getDeptId() != null) {
-                doctorDeptMap.put(doc.getId(), doc.getDeptId());
-            }
-            if (Integer.valueOf(1).equals(doc.getStatus())) {
-                activeDoctorCount++;
-                if (doc.getDeptId() != null) {
-                    deptActiveDoctorCount.merge(doc.getDeptId(), 1, Integer::sum);
-                }
-                String title = (doc.getTitle() == null || doc.getTitle().isBlank()) ? "其他医师" : doc.getTitle().trim();
-                titleCounts.merge(title, 1L, Long::sum);
-            }
-        }
-
-        // 2. 预约维度一次遍历聚合（状态、时段、科室、今日、趋势）
-        long totalAppointments = appointments.size();
-        long paidAppointments = 0;
-        long completedAppointments = 0;
-        long inProgressAppointments = 0;
-        long unpaidAppointments = 0;
-        long cancelledAppointments = 0;
-        long todayAppointments = 0;
-        long amCount = 0;
-        long pmCount = 0;
-
-        Map<Long, Long> deptApptCount = new HashMap<>();
-        Map<Long, Long> deptPaidCount = new HashMap<>();
 
         LocalDate trendStart;
         LocalDate trendEnd;
@@ -127,100 +77,106 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
             trendEnd = today.plusDays(7);
         }
 
-        Map<LocalDate, int[]> dailyBuckets = new LinkedHashMap<>();
-        for (LocalDate d = trendStart; !d.isAfter(trendEnd); d = d.plusDays(1)) {
-            dailyBuckets.put(d, new int[3]); // [0]=total, [1]=paid, [2]=completed
+        List<Department> departments = safeList(departmentMapper.selectList(
+                new LambdaQueryWrapper<Department>().orderByAsc(Department::getSortOrder, Department::getId)));
+        List<Doctor> doctors = safeList(doctorMapper.selectList(null));
+
+        // 预约与排班维度均在数据库端 GROUP BY / SUM 聚合，避免全表拉取到 JVM 内存
+        AppointmentSummaryStats apptSummary = appointmentMapper.selectSummaryStats(today);
+        if (apptSummary == null) {
+            apptSummary = new AppointmentSummaryStats();
         }
+        List<DailyAppointmentStat> dailyTrendRows = safeList(appointmentMapper.selectDailyTrend(trendStart, trendEnd));
+        List<DepartmentAppointmentStat> deptApptRows = safeList(appointmentMapper.selectDepartmentStats());
+        List<DepartmentScheduleLoadStat> upcomingLoadRows = safeList(
+                scheduleMapper.selectUpcomingLoadByDepartment(today, upcomingEnd));
 
-        for (Appointment appt : appointments) {
-            boolean isPaid = appt.getPayTime() != null;
-            if (isPaid) {
-                paidAppointments++;
-            }
+        long patientCount = safeCount(patientMapper.selectCount(null));
+        long medicineCount = safeCount(medicineMapper.selectCount(null));
+        long consultationCount = safeCount(consultationMapper.selectCount(null));
+        long completedConsultationCount = safeCount(consultationMapper.selectCount(
+                new LambdaQueryWrapper<Consultation>().eq(Consultation::getStatus, ConsultationStatus.COMPLETED.getCode())));
+        long aiDiagnosisCount = safeCount(aiDiagnosisMapper.selectCount(null));
 
-            AppointmentStatus apptStatus = AppointmentStatus.fromCode(appt.getStatus()).orElse(null);
-            if (apptStatus != null) {
-                switch (apptStatus) {
-                    case COMPLETED -> completedAppointments++;
-                    case IN_PROGRESS -> inProgressAppointments++;
-                    case UNPAID -> unpaidAppointments++;
-                    case CANCELLED -> cancelledAppointments++;
-                    case PAID -> {
-                        // PAID 状态在下方按状态单独统计
-                    }
+        // 1. 医生与科室映射、职称统计
+        Map<Long, Integer> deptActiveDoctorCount = new HashMap<>();
+        Map<String, Long> titleCounts = new LinkedHashMap<>();
+        long activeDoctorCount = 0;
+
+        for (Doctor doc : doctors) {
+            if (Integer.valueOf(1).equals(doc.getStatus())) {
+                activeDoctorCount++;
+                if (doc.getDeptId() != null) {
+                    deptActiveDoctorCount.merge(doc.getDeptId(), 1, Integer::sum);
                 }
-            }
-
-            if (PeriodEnum.AM.matchesIgnoreCase(appt.getPeriod())) {
-                amCount++;
-            } else if (PeriodEnum.PM.matchesIgnoreCase(appt.getPeriod())) {
-                pmCount++;
-            }
-
-            LocalDate apptDate = appt.getAppointmentDate();
-            if (today.equals(apptDate)) {
-                todayAppointments++;
-            }
-
-            if (apptDate != null) {
-                int[] bucket = dailyBuckets.get(apptDate);
-                if (bucket != null) {
-                    bucket[0]++;
-                    if (isPaid) {
-                        bucket[1]++;
-                    }
-                    if (apptStatus == AppointmentStatus.COMPLETED) {
-                        bucket[2]++;
-                    }
-                }
-            }
-
-            Long deptId = doctorDeptMap.get(appt.getDoctorId());
-            if (deptId != null) {
-                deptApptCount.merge(deptId, 1L, Long::sum);
-                if (isPaid) {
-                    deptPaidCount.merge(deptId, 1L, Long::sum);
-                }
+                String title = (doc.getTitle() == null || doc.getTitle().isBlank()) ? "其他医师" : doc.getTitle().trim();
+                titleCounts.merge(title, 1L, Long::sum);
             }
         }
 
-        long paidWaitingCount = appointments.stream()
-                .filter(a -> AppointmentStatus.PAID.matches(a.getStatus()))
-                .count();
+        // 2. 预约汇总与按日趋势补齐零值日期桶
+        long totalAppointments = apptSummary.getTotalCount();
+        long paidAppointments = apptSummary.getPaidCount();
+        long completedAppointments = apptSummary.getCompletedCount();
+        long inProgressAppointments = apptSummary.getInProgressCount();
+        long unpaidAppointments = apptSummary.getUnpaidCount();
+        long cancelledAppointments = apptSummary.getCancelledCount();
+        long paidWaitingCount = apptSummary.getPaidWaitingCount();
+        long todayAppointments = apptSummary.getTodayCount();
+        long amCount = apptSummary.getAmCount();
+        long pmCount = apptSummary.getPmCount();
 
-        // 3. 未来 7 天排班号源负载按科室聚合
-        Map<Long, Integer> deptUpcomingCapacity = new HashMap<>();
-        Map<Long, Integer> deptUpcomingReserved = new HashMap<>();
-        long totalUpcomingCapacity = 0;
-        long totalUpcomingReserved = 0;
-
-        for (Schedule schedule : upcomingSchedules) {
-            int cap = schedule.getMaxPatients() == null ? 0 : Math.max(0, schedule.getMaxPatients());
-            int res = schedule.getReservedCount() == null ? 0 : Math.max(0, schedule.getReservedCount());
-            totalUpcomingCapacity += cap;
-            totalUpcomingReserved += res;
-
-            Long deptId = doctorDeptMap.get(schedule.getDoctorId());
-            if (deptId != null) {
-                deptUpcomingCapacity.merge(deptId, cap, Integer::sum);
-                deptUpcomingReserved.merge(deptId, res, Integer::sum);
+        Map<LocalDate, DailyAppointmentStat> dailyStatMap = new HashMap<>(dailyTrendRows.size());
+        for (DailyAppointmentStat row : dailyTrendRows) {
+            if (row != null && row.getAppointmentDate() != null) {
+                dailyStatMap.put(row.getAppointmentDate(), row);
             }
         }
 
-        // 4. 组装趋势数据
-        List<TrendPoint> trend = new ArrayList<>(dailyBuckets.size());
+        List<TrendPoint> trend = new ArrayList<>();
         int idx = 0;
-        for (Map.Entry<LocalDate, int[]> entry : dailyBuckets.entrySet()) {
-            LocalDate date = entry.getKey();
-            int[] counts = entry.getValue();
+        for (LocalDate date = trendStart; !date.isAfter(trendEnd); date = date.plusDays(1)) {
+            DailyAppointmentStat stat = dailyStatMap.get(date);
+            int total = stat == null ? 0 : stat.getTotalCount();
+            int paid = stat == null ? 0 : stat.getPaidCount();
+            int completed = stat == null ? 0 : stat.getCompletedCount();
             String label = "week".equals(normalizedRange)
                     ? WEEKDAY_LABELS[idx] + " (" + date.format(SHORT_DATE_FMT) + ")"
                     : date.format(SHORT_DATE_FMT);
-            trend.add(new TrendPoint(date.toString(), label, counts[0], counts[1], counts[2]));
+            trend.add(new TrendPoint(date.toString(), label, total, paid, completed));
             idx++;
         }
 
-        // 5. 组装状态分布
+        // 3. 按科室聚合预约量与未来 7 天排班负载
+        Map<Long, Long> deptApptCount = new HashMap<>(deptApptRows.size());
+        Map<Long, Long> deptPaidCount = new HashMap<>(deptApptRows.size());
+        for (DepartmentAppointmentStat row : deptApptRows) {
+            if (row != null && row.getDeptId() != null) {
+                deptApptCount.put(row.getDeptId(), row.getAppointmentCount());
+                deptPaidCount.put(row.getDeptId(), row.getPaidCount());
+            }
+        }
+
+        Map<Long, Integer> deptUpcomingCapacity = new HashMap<>(upcomingLoadRows.size());
+        Map<Long, Integer> deptUpcomingReserved = new HashMap<>(upcomingLoadRows.size());
+        long totalUpcomingCapacity = 0;
+        long totalUpcomingReserved = 0;
+
+        for (DepartmentScheduleLoadStat row : upcomingLoadRows) {
+            if (row == null) {
+                continue;
+            }
+            int cap = Math.max(0, row.getTotalCapacity());
+            int res = Math.max(0, row.getTotalReserved());
+            totalUpcomingCapacity += cap;
+            totalUpcomingReserved += res;
+            if (row.getDeptId() != null) {
+                deptUpcomingCapacity.merge(row.getDeptId(), cap, Integer::sum);
+                deptUpcomingReserved.merge(row.getDeptId(), res, Integer::sum);
+            }
+        }
+
+        // 4. 组装状态分布
         List<StatusItem> statusDistribution = List.of(
                 new StatusItem(AppointmentStatus.COMPLETED.getCode(), "已完成", completedAppointments),
                 new StatusItem(AppointmentStatus.PAID.getCode(), "已支付待诊", paidWaitingCount),
@@ -229,7 +185,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
                 new StatusItem(AppointmentStatus.CANCELLED.getCode(), "已取消", cancelledAppointments)
         );
 
-        // 6. 组装各科室统计（按预约量、未来已约、医生数降序）
+        // 5. 组装各科室统计（按预约量、未来已约、医生数降序）
         List<DepartmentStatItem> departmentStats = new ArrayList<>(departments.size());
         for (Department dept : departments) {
             Long deptId = dept.getId();
@@ -254,7 +210,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
                 .thenComparingInt(DepartmentStatItem::getUpcomingReserved).reversed()
                 .thenComparingInt(DepartmentStatItem::getDoctorCount).reversed());
 
-        // 7. 时段分布与职称分布
+        // 6. 时段分布与职称分布
         List<PeriodItem> periodDistribution = List.of(
                 new PeriodItem(PeriodEnum.AM.getCode(), "上午门诊", amCount),
                 new PeriodItem(PeriodEnum.PM.getCode(), "下午门诊", pmCount)

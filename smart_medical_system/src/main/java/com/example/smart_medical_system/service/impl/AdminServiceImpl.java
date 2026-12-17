@@ -6,7 +6,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.dto.AdminDepartmentRequest;
+import com.example.smart_medical_system.dto.AdminDoctorRequest;
 import com.example.smart_medical_system.dto.AdminLoginRequest;
+import com.example.smart_medical_system.dto.AdminMedicineRequest;
+import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.dto.LoginResponse;
@@ -19,6 +23,7 @@ import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.GenderEnum;
+import com.example.smart_medical_system.enums.PeriodEnum;
 import com.example.smart_medical_system.mapper.AdminMapper;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DepartmentMapper;
@@ -84,7 +89,11 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     @Transactional
-    public Department addDepartment(Department dept) {
+    public Department addDepartment(AdminDepartmentRequest req) {
+        Department dept = new Department();
+        dept.setName(req.getName().trim());
+        dept.setDescription(req.getDescription() == null ? null : req.getDescription().trim());
+        dept.setSortOrder(req.getSortOrder() == null ? 0 : req.getSortOrder());
         departmentMapper.insert(dept);
         evictDepartmentCache();
         return dept;
@@ -92,7 +101,18 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     @Transactional
-    public void updateDepartment(Department dept) {
+    public void updateDepartment(Long id, AdminDepartmentRequest req) {
+        Department existing = departmentMapper.selectById(id);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "科室不存在");
+        }
+        Department dept = new Department();
+        dept.setId(id);
+        dept.setName(req.getName().trim());
+        dept.setDescription(req.getDescription() == null ? null : req.getDescription().trim());
+        if (req.getSortOrder() != null) {
+            dept.setSortOrder(req.getSortOrder());
+        }
         departmentMapper.updateById(dept);
         evictDepartmentCache();
     }
@@ -108,45 +128,59 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
-    public Doctor addDoctor(Doctor doctor) {
-        if (doctor.getPassword() == null || doctor.getPassword().isBlank()) {
+    public Doctor addDoctor(AdminDoctorRequest req) {
+        if (req.getPassword() == null || req.getPassword().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请设置初始登录密码");
         }
-        String rawPassword = doctor.getPassword().trim();
+        String rawPassword = req.getPassword().trim();
         if (rawPassword.length() < 6) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "密码长度不能少于 6 位");
         }
-        doctor.setPassword(passwordEncoder.encode(rawPassword));
-        if (doctor.getGender() == null) {
-            doctor.setGender(GenderEnum.UNKNOWN.getCode());
-        } else if (!GenderEnum.isValid(doctor.getGender())) {
+        if (req.getGender() != null && !GenderEnum.isValid(req.getGender())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
         }
+        Doctor doctor = new Doctor();
+        doctor.setDeptId(req.getDeptId());
+        doctor.setUsername(req.getUsername().trim());
+        doctor.setPassword(passwordEncoder.encode(rawPassword));
+        doctor.setName(req.getName().trim());
+        doctor.setGender(req.getGender() == null ? GenderEnum.UNKNOWN.getCode() : req.getGender());
+        doctor.setTitle(req.getTitle() == null ? null : req.getTitle().trim());
+        doctor.setSpecialty(req.getSpecialty() == null ? null : req.getSpecialty().trim());
+        doctor.setIntro(req.getIntro() == null ? null : req.getIntro().trim());
+        doctor.setAvatar(req.getAvatar() == null ? null : req.getAvatar().trim());
         doctor.setStatus(1);
         doctorMapper.insert(doctor);
         return doctor;
     }
 
     @Override
-    public void updateDoctor(Long id, Doctor doctor) {
+    public void updateDoctor(Long id, AdminDoctorRequest req) {
         Doctor existing = doctorMapper.selectById(id);
         if (existing == null) {
             throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
         }
-        if (doctor.getGender() != null && !GenderEnum.isValid(doctor.getGender())) {
+        if (req.getGender() != null && !GenderEnum.isValid(req.getGender())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "性别参数无效");
         }
+        Doctor doctor = new Doctor();
         doctor.setId(id);
+        doctor.setDeptId(req.getDeptId());
+        doctor.setUsername(req.getUsername().trim());
+        doctor.setName(req.getName().trim());
+        doctor.setGender(req.getGender());
+        doctor.setTitle(req.getTitle() == null ? null : req.getTitle().trim());
+        doctor.setSpecialty(req.getSpecialty() == null ? null : req.getSpecialty().trim());
+        doctor.setIntro(req.getIntro() == null ? null : req.getIntro().trim());
+        doctor.setAvatar(req.getAvatar() == null ? null : req.getAvatar().trim());
         boolean passwordChanged = false;
-        if (doctor.getPassword() != null && !doctor.getPassword().isBlank()) {
-            String rawPassword = doctor.getPassword().trim();
+        if (req.getPassword() != null && !req.getPassword().isBlank()) {
+            String rawPassword = req.getPassword().trim();
             if (rawPassword.length() < 6) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "密码长度不能少于 6 位");
             }
             doctor.setPassword(passwordEncoder.encode(rawPassword));
             passwordChanged = true;
-        } else {
-            doctor.setPassword(null);
         }
         doctorMapper.updateById(doctor);
         if (passwordChanged) {
@@ -157,7 +191,10 @@ public class AdminServiceImpl implements AdminService {
     @Override
     public void toggleDoctorStatus(Long id) {
         Doctor d = doctorMapper.selectById(id);
-        d.setStatus(d.getStatus() == 1 ? 0 : 1);
+        if (d == null) {
+            throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+        }
+        d.setStatus(Integer.valueOf(1).equals(d.getStatus()) ? 0 : 1);
         doctorMapper.updateById(d);
         if (d.getStatus() == 0) {
             AuthContext.logoutAccount(AuthContext.ROLE_DOCTOR, id);
@@ -167,7 +204,10 @@ public class AdminServiceImpl implements AdminService {
     @Override
     public void togglePatientStatus(Long id) {
         Patient p = patientMapper.selectById(id);
-        p.setStatus(p.getStatus() == 1 ? 0 : 1);
+        if (p == null) {
+            throw new BusinessException(ErrorCode.PATIENT_NOT_FOUND);
+        }
+        p.setStatus(Integer.valueOf(1).equals(p.getStatus()) ? 0 : 1);
         patientMapper.updateById(p);
         if (p.getStatus() == 0) {
             AuthContext.logoutAccount(AuthContext.ROLE_PATIENT, id);
@@ -175,13 +215,35 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
-    public Medicine addMedicine(Medicine m) { medicineMapper.insert(m); return m; }
+    public Medicine addMedicine(AdminMedicineRequest req) {
+        Medicine m = new Medicine();
+        m.setName(req.getName().trim());
+        m.setSpecification(req.getSpecification() == null ? null : req.getSpecification().trim());
+        m.setManufacturer(req.getManufacturer() == null ? null : req.getManufacturer().trim());
+        m.setReferencePrice(req.getReferencePrice());
+        medicineMapper.insert(m);
+        return m;
+    }
 
     @Override
-    public void updateMedicine(Long id, Medicine m) { m.setId(id); medicineMapper.updateById(m); }
+    public void updateMedicine(Long id, AdminMedicineRequest req) {
+        Medicine existing = medicineMapper.selectById(id);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "药品不存在");
+        }
+        Medicine m = new Medicine();
+        m.setId(id);
+        m.setName(req.getName().trim());
+        m.setSpecification(req.getSpecification() == null ? null : req.getSpecification().trim());
+        m.setManufacturer(req.getManufacturer() == null ? null : req.getManufacturer().trim());
+        m.setReferencePrice(req.getReferencePrice());
+        medicineMapper.updateById(m);
+    }
 
     @Override
-    public void deleteMedicine(Long id) { medicineMapper.deleteById(id); }
+    public void deleteMedicine(Long id) {
+        medicineMapper.deleteById(id);
+    }
 
     @Override
     public Page<Medicine> listMedicines(int page, int size, String keyword) {
@@ -254,6 +316,119 @@ public class AdminServiceImpl implements AdminService {
         }).collect(Collectors.toList());
         voPage.setRecords(voRecords);
         return voPage;
+    }
+
+    @Override
+    @Transactional
+    public Schedule addSchedule(AdminScheduleRequest req) {
+        if (req == null || req.getDoctorId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择排班医生");
+        }
+        if (req.getScheduleDate() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择排班日期");
+        }
+        if (req.getScheduleDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "不能添加过去日期的排班");
+        }
+        if (!PeriodEnum.isValid(req.getPeriod())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "排班时段仅支持 AM 或 PM");
+        }
+        int maxPatients = req.getMaxPatients() == null ? 20 : req.getMaxPatients();
+        if (maxPatients < 1 || maxPatients > 500) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "最大接诊人数需在 1~500 之间");
+        }
+        Doctor doctor = doctorMapper.selectById(req.getDoctorId());
+        if (doctor == null) {
+            throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+        }
+        Long exists = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()
+                .eq(Schedule::getDoctorId, req.getDoctorId())
+                .eq(Schedule::getScheduleDate, req.getScheduleDate())
+                .eq(Schedule::getPeriod, req.getPeriod()));
+        if (exists != null && exists > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该医生在该日期时段已存在排班");
+        }
+
+        Schedule schedule = new Schedule();
+        schedule.setDoctorId(req.getDoctorId());
+        schedule.setScheduleDate(req.getScheduleDate());
+        schedule.setPeriod(req.getPeriod());
+        schedule.setMaxPatients(maxPatients);
+        schedule.setReservedCount(0);
+        schedule.setStatus(req.getStatus() == null ? 1 : req.getStatus());
+        scheduleMapper.insert(schedule);
+        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
+        appointmentStockService.syncAfterCommit(schedule.getId());
+        return schedule;
+    }
+
+    @Override
+    @Transactional
+    public void updateSchedule(Long id, AdminScheduleRequest req) {
+        Schedule before = scheduleMapper.selectById(id);
+        if (before == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "排班记录不存在");
+        }
+        if (req == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
+        }
+
+        Long targetDoctorId = req.getDoctorId() != null ? req.getDoctorId() : before.getDoctorId();
+        LocalDate targetDate = req.getScheduleDate() != null ? req.getScheduleDate() : before.getScheduleDate();
+        String targetPeriod = req.getPeriod() != null ? req.getPeriod() : before.getPeriod();
+        if (!PeriodEnum.isValid(targetPeriod)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "排班时段仅支持 AM 或 PM");
+        }
+        if (!Objects.equals(targetDoctorId, before.getDoctorId())) {
+            if (doctorMapper.selectById(targetDoctorId) == null) {
+                throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
+            }
+        }
+
+        int reserved = before.getReservedCount() == null ? 0 : before.getReservedCount();
+        Integer targetMaxPatients = req.getMaxPatients();
+        if (targetMaxPatients != null) {
+            if (targetMaxPatients < 1 || targetMaxPatients > 500) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "最大接诊人数需在 1~500 之间");
+            }
+            if (targetMaxPatients < reserved) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "最大接诊人数不能小于当前已预约人数（" + reserved + "）");
+            }
+        }
+
+        boolean keyChanged = !Objects.equals(targetDoctorId, before.getDoctorId())
+                || !Objects.equals(targetDate, before.getScheduleDate())
+                || !Objects.equals(targetPeriod, before.getPeriod());
+        if (keyChanged) {
+            Long dup = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()
+                    .eq(Schedule::getDoctorId, targetDoctorId)
+                    .eq(Schedule::getScheduleDate, targetDate)
+                    .eq(Schedule::getPeriod, targetPeriod)
+                    .ne(Schedule::getId, id));
+            if (dup != null && dup > 0) {
+                throw new BusinessException(ErrorCode.CONFLICT, "目标医生在该日期时段已存在排班");
+            }
+        }
+
+        // 仅允许更新白名单字段，严禁客户端直接篡改 reservedCount
+        Schedule updated = new Schedule();
+        updated.setId(id);
+        updated.setDoctorId(targetDoctorId);
+        updated.setScheduleDate(targetDate);
+        updated.setPeriod(targetPeriod);
+        if (targetMaxPatients != null) {
+            updated.setMaxPatients(targetMaxPatients);
+        }
+        if (req.getStatus() != null) {
+            updated.setStatus(req.getStatus());
+        }
+        scheduleMapper.updateById(updated);
+
+        List<Schedule> affected = new ArrayList<>(2);
+        affected.add(before);
+        affected.add(updated);
+        scheduleCacheService.evictBatch(affected);
+        appointmentStockService.syncAfterCommit(id);
     }
 
     @Override

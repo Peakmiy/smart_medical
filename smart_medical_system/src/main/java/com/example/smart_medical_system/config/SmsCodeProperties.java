@@ -39,6 +39,9 @@ public class SmsCodeProperties {
     /** 单 IP 发码限流窗口内最大请求次数，默认 10 次 */
     private int sendIpMaxRequests = 10;
 
+    /** 是否在日志中输出模拟短信验证码（仅开发/演示环境开启，生产环境应设为 false） */
+    private boolean debugLogEnabled = true;
+
     public long getEffectiveCodeTtlSeconds() {
         return Math.max(30L, codeTtlSeconds);
     }

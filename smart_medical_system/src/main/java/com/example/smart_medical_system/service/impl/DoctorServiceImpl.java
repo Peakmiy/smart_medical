@@ -222,6 +222,35 @@ public class DoctorServiceImpl implements DoctorService {
     }
 
     @Override
+    public List<Doctor> listActiveByDept(Long deptId) {
+        return doctorMapper.selectList(
+                new LambdaQueryWrapper<Doctor>()
+                        .eq(Doctor::getDeptId, deptId)
+                        .eq(Doctor::getStatus, 1));
+    }
+
+    @Override
+    public Doctor getById(Long id) {
+        return doctorMapper.selectById(id);
+    }
+
+    @Override
+    public Page<Doctor> listActive(int page, int size) {
+        return doctorMapper.selectPage(
+                new Page<>(page, size),
+                new LambdaQueryWrapper<Doctor>().eq(Doctor::getStatus, 1));
+    }
+
+    @Override
+    public List<Doctor> searchActive(String keyword) {
+        return doctorMapper.selectList(
+                new LambdaQueryWrapper<Doctor>()
+                        .and(w -> w.like(Doctor::getName, keyword)
+                                .or().like(Doctor::getSpecialty, keyword))
+                        .eq(Doctor::getStatus, 1));
+    }
+
+    @Override
     public List<Integer> getAppointmentTrend(Long doctorId) {
         LocalDate today = LocalDate.now();
         LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));

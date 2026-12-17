@@ -18,12 +18,16 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final WebSocketAuthInterceptor authInterceptor;
     private final NotificationWebSocketHandler notificationHandler;
     private final NotificationWebSocketAuthInterceptor notificationAuthInterceptor;
+    private final AppCorsProperties appCorsProperties;
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+        String[] allowedOrigins = appCorsProperties.getEffectiveAllowedOriginPatterns().toArray(String[]::new);
         registry.addHandler(consultationHandler, "/ws/consultation/{consultationId}")
-                .addInterceptors(authInterceptor).setAllowedOrigins("*");
+                .addInterceptors(authInterceptor)
+                .setAllowedOriginPatterns(allowedOrigins);
         registry.addHandler(notificationHandler, "/ws/notifications")
-                .addInterceptors(notificationAuthInterceptor).setAllowedOrigins("*");
+                .addInterceptors(notificationAuthInterceptor)
+                .setAllowedOriginPatterns(allowedOrigins);
     }
 }

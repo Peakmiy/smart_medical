@@ -1,22 +1,23 @@
 package com.example.smart_medical_system.controller;
 
 import com.example.smart_medical_system.common.Result;
-import com.example.smart_medical_system.dto.*;
-import com.example.smart_medical_system.entity.*;
-import com.example.smart_medical_system.mapper.ScheduleMapper;
+import com.example.smart_medical_system.dto.AdminDepartmentRequest;
+import com.example.smart_medical_system.dto.AdminDoctorRequest;
+import com.example.smart_medical_system.dto.AdminLoginRequest;
+import com.example.smart_medical_system.dto.AdminMedicineRequest;
+import com.example.smart_medical_system.dto.AdminScheduleRequest;
+import com.example.smart_medical_system.dto.AdminStatisticsOverviewVO;
+import com.example.smart_medical_system.dto.BatchDeleteScheduleRequest;
 import com.example.smart_medical_system.service.AdminService;
 import com.example.smart_medical_system.service.AdminStatisticsService;
 import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DoctorService;
-import com.example.smart_medical_system.service.ScheduleCacheService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -26,8 +27,6 @@ public class AdminController {
     private final AdminService adminService;
     private final AdminStatisticsService adminStatisticsService;
     private final DoctorService doctorService;
-    private final ScheduleMapper scheduleMapper;
-    private final ScheduleCacheService scheduleCacheService;
     private final AppointmentStockService appointmentStockService;
 
     @PostMapping("/login")
@@ -43,14 +42,13 @@ public class AdminController {
     }
 
     @PostMapping("/departments")
-    public Result<?> addDepartment(@RequestBody Department dept) {
-        return Result.ok(adminService.addDepartment(dept));
+    public Result<?> addDepartment(@Valid @RequestBody AdminDepartmentRequest req) {
+        return Result.ok(adminService.addDepartment(req));
     }
 
     @PutMapping("/departments/{id}")
-    public Result<?> updateDepartment(@PathVariable Long id, @RequestBody Department dept) {
-        dept.setId(id);
-        adminService.updateDepartment(dept);
+    public Result<?> updateDepartment(@PathVariable Long id, @Valid @RequestBody AdminDepartmentRequest req) {
+        adminService.updateDepartment(id, req);
         return Result.ok();
     }
 
@@ -69,13 +67,13 @@ public class AdminController {
     }
 
     @PostMapping("/doctors")
-    public Result<?> addDoctor(@RequestBody Doctor doctor) {
-        return Result.ok(adminService.addDoctor(doctor));
+    public Result<?> addDoctor(@Valid @RequestBody AdminDoctorRequest req) {
+        return Result.ok(adminService.addDoctor(req));
     }
 
     @PutMapping("/doctors/{id}")
-    public Result<?> updateDoctor(@PathVariable Long id, @RequestBody Doctor doctor) {
-        adminService.updateDoctor(id, doctor);
+    public Result<?> updateDoctor(@PathVariable Long id, @Valid @RequestBody AdminDoctorRequest req) {
+        adminService.updateDoctor(id, req);
         return Result.ok();
     }
 
@@ -106,13 +104,13 @@ public class AdminController {
     }
 
     @PostMapping("/medicines")
-    public Result<?> addMedicine(@RequestBody Medicine medicine) {
-        return Result.ok(adminService.addMedicine(medicine));
+    public Result<?> addMedicine(@Valid @RequestBody AdminMedicineRequest req) {
+        return Result.ok(adminService.addMedicine(req));
     }
 
     @PutMapping("/medicines/{id}")
-    public Result<?> updateMedicine(@PathVariable Long id, @RequestBody Medicine medicine) {
-        adminService.updateMedicine(id, medicine);
+    public Result<?> updateMedicine(@PathVariable Long id, @Valid @RequestBody AdminMedicineRequest req) {
+        adminService.updateMedicine(id, req);
         return Result.ok();
     }
 
@@ -132,23 +130,13 @@ public class AdminController {
     }
 
     @PostMapping("/schedules")
-    public Result<?> addSchedule(@RequestBody Schedule schedule) {
-        scheduleMapper.insert(schedule);
-        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
-        appointmentStockService.syncAfterCommit(schedule.getId());
-        return Result.ok(schedule);
+    public Result<?> addSchedule(@Valid @RequestBody AdminScheduleRequest req) {
+        return Result.ok(adminService.addSchedule(req));
     }
 
     @PutMapping("/schedules/{id}")
-    public Result<?> updateSchedule(@PathVariable Long id, @RequestBody Schedule schedule) {
-        Schedule before = scheduleMapper.selectById(id);
-        schedule.setId(id);
-        scheduleMapper.updateById(schedule);
-        List<Schedule> affected = new ArrayList<>(2);
-        if (before != null) affected.add(before);
-        affected.add(schedule);
-        scheduleCacheService.evictBatch(affected);
-        appointmentStockService.syncAfterCommit(id);
+    public Result<?> updateSchedule(@PathVariable Long id, @Valid @RequestBody AdminScheduleRequest req) {
+        adminService.updateSchedule(id, req);
         return Result.ok();
     }
 
