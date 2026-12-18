@@ -18,6 +18,8 @@ import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.ConsultationStatus;
+import com.example.smart_medical_system.enums.PayMethod;
+import com.example.smart_medical_system.enums.RefundStatus;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
@@ -39,13 +41,17 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -53,6 +59,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AppointmentServiceImpl implements AppointmentService {
     private static final int DB_FALLBACK_BATCH_SIZE = 100;
+    private static final DateTimeFormatter TRADE_NO_TIME_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     private final AppointmentMapper appointmentMapper;
     private final ScheduleMapper scheduleMapper;
@@ -182,7 +189,9 @@ public class AppointmentServiceImpl implements AppointmentService {
             throw new BusinessException(ErrorCode.APPOINTMENT_CONFLICT, "该时段号源已满");
         }
 
-        // 以服务端排班记录为准写入预约，防止客户端篡改医生/日期/时段
+        // 以服务端排班记录与医生挂号费为准写入预约快照，防止客户端篡改医生/日期/时段/金额
+        BigDecimal fee = resolveDoctorFee(doctor);
+        boolean isFree = fee.compareTo(BigDecimal.ZERO) == 0;
         LocalDateTime now = LocalDateTime.now();
         Appointment appt = new Appointment();
         appt.setPatientId(patientId);
@@ -190,7 +199,16 @@ public class AppointmentServiceImpl implements AppointmentService {
         appt.setScheduleId(schedule.getId());
         appt.setAppointmentDate(schedule.getScheduleDate());
         appt.setPeriod(schedule.getPeriod());
-        appt.setStatus(AppointmentStatus.UNPAID.getCode());
+        appt.setFee(fee);
+        appt.setRefundStatus(RefundStatus.NONE.getCode());
+        if (isFree) {
+            appt.setStatus(AppointmentStatus.PAID.getCode());
+            appt.setPayMethod(PayMethod.FREE.getCode());
+            appt.setPayTime(now);
+            appt.setPayTradeNo(generateTradeNo(now));
+        } else {
+            appt.setStatus(AppointmentStatus.UNPAID.getCode());
+        }
         appt.setCreateTime(now);
         appt.setUpdateTime(now);
         appointmentMapper.insert(appt);
@@ -215,6 +233,9 @@ public class AppointmentServiceImpl implements AppointmentService {
         }
         try {
             realtimeNotificationService.notifyDoctorAppointmentCreated(appt);
+            if (AppointmentStatus.PAID.matches(appt.getStatus())) {
+                realtimeNotificationService.notifyDoctorAppointmentPaid(appt);
+            }
         } catch (Exception e) {
             log.warn("Post-create doctor notification failed | appointmentId={} | err={}", appt.getId(), e.getMessage());
         }
@@ -223,6 +244,13 @@ public class AppointmentServiceImpl implements AppointmentService {
     @Override
     @Transactional
     public void pay(Long appointmentId, Long patientId) {
+        pay(appointmentId, patientId, null);
+    }
+
+    @Override
+    @Transactional
+    public Appointment pay(Long appointmentId, Long patientId, String rawPayMethod) {
+        PayMethod selectedMethod = resolvePayMethodForPayment(rawPayMethod);
         Appointment appt = appointmentMapper.selectById(appointmentId);
         if (appt == null || !appt.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
@@ -232,18 +260,31 @@ public class AppointmentServiceImpl implements AppointmentService {
             cancelIfExpired(appointmentId);
             throw new BusinessException(ErrorCode.BAD_REQUEST, "预约已超过支付时限，已自动取消并释放号源");
         }
+        LocalDateTime now = LocalDateTime.now();
+        PayMethod effectiveMethod = (appt.getFee() != null && appt.getFee().compareTo(BigDecimal.ZERO) == 0)
+                ? PayMethod.FREE
+                : selectedMethod;
+        String tradeNo = generateTradeNo(now);
         int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
                 .eq(Appointment::getId, appointmentId)
                 .eq(Appointment::getPatientId, patientId)
                 .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
                 .set(Appointment::getStatus, AppointmentStatus.PAID.getCode())
-                .set(Appointment::getPayTime, LocalDateTime.now())
-                .set(Appointment::getUpdateTime, LocalDateTime.now()));
+                .set(Appointment::getPayMethod, effectiveMethod.getCode())
+                .set(Appointment::getPayTradeNo, tradeNo)
+                .set(Appointment::getPayTime, now)
+                .set(Appointment::getUpdateTime, now));
         if (rows == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可支付");
         }
+        appt.setStatus(AppointmentStatus.PAID.getCode());
+        appt.setPayMethod(effectiveMethod.getCode());
+        appt.setPayTradeNo(tradeNo);
+        appt.setPayTime(now);
+        appt.setUpdateTime(now);
         delayQueueService.remove(appointmentId);
         realtimeNotificationService.notifyDoctorAppointmentPaid(appt);
+        return appt;
     }
 
     @Override
@@ -256,14 +297,44 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (!AppointmentStatus.isCancellable(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "就诊中、已完成或已取消的预约无法取消");
         }
-        // 原子条件更新，防止并发重复取消导致多次退号
-        int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
-                .eq(Appointment::getId, appointmentId)
-                .eq(Appointment::getPatientId, patientId)
-                .in(Appointment::getStatus, List.of(AppointmentStatus.UNPAID.getCode(), AppointmentStatus.PAID.getCode()))
-                .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
-                .set(Appointment::getUpdateTime, LocalDateTime.now()));
-        if (rows == 0) {
+        // 按当前状态分支做原子条件更新，避免并发支付+取消导致漏标退款或多次退号
+        LocalDateTime now = LocalDateTime.now();
+        boolean cancelled = false;
+        if (AppointmentStatus.UNPAID.matches(appt.getStatus())) {
+            int rows = appointmentMapper.update(null, new LambdaUpdateWrapper<Appointment>()
+                    .eq(Appointment::getId, appointmentId)
+                    .eq(Appointment::getPatientId, patientId)
+                    .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
+                    .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
+                    .set(Appointment::getRefundStatus, RefundStatus.NONE.getCode())
+                    .set(Appointment::getUpdateTime, now));
+            if (rows > 0) {
+                cancelled = true;
+            } else {
+                appt = appointmentMapper.selectById(appointmentId);
+                if (appt == null || !appt.getPatientId().equals(patientId)) {
+                    throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
+                }
+            }
+        }
+        if (!cancelled && AppointmentStatus.PAID.matches(appt.getStatus())) {
+            boolean needRefund = appt.getFee() != null && appt.getFee().compareTo(BigDecimal.ZERO) > 0;
+            LambdaUpdateWrapper<Appointment> updateWrapper = new LambdaUpdateWrapper<Appointment>()
+                    .eq(Appointment::getId, appointmentId)
+                    .eq(Appointment::getPatientId, patientId)
+                    .eq(Appointment::getStatus, AppointmentStatus.PAID.getCode())
+                    .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
+                    .set(Appointment::getRefundStatus, needRefund ? RefundStatus.REFUNDED.getCode() : RefundStatus.NONE.getCode())
+                    .set(Appointment::getUpdateTime, now);
+            if (needRefund) {
+                updateWrapper.set(Appointment::getRefundTime, now);
+            }
+            int rows = appointmentMapper.update(null, updateWrapper);
+            if (rows > 0) {
+                cancelled = true;
+            }
+        }
+        if (!cancelled) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前预约状态不可取消");
         }
         releaseScheduleSlot(appt);
@@ -476,7 +547,35 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public AppointmentConfigVO getConfig() {
-        return new AppointmentConfigVO(appointmentProperties.getEffectiveUnpaidTimeoutMinutes());
+        return new AppointmentConfigVO(
+                appointmentProperties.getEffectiveUnpaidTimeoutMinutes(),
+                appointmentProperties.getTitleDefaultFeeMap(),
+                appointmentProperties.getEffectiveFallbackFee());
+    }
+
+    private BigDecimal resolveDoctorFee(Doctor doctor) {
+        if (doctor != null && doctor.getConsultationFee() != null
+                && doctor.getConsultationFee().compareTo(BigDecimal.ZERO) >= 0) {
+            return doctor.getConsultationFee().setScale(2, RoundingMode.HALF_UP);
+        }
+        return appointmentProperties.resolveDefaultFeeByTitle(doctor == null ? null : doctor.getTitle());
+    }
+
+    private PayMethod resolvePayMethodForPayment(String rawPayMethod) {
+        if (rawPayMethod == null || rawPayMethod.isBlank()) {
+            return PayMethod.WECHAT;
+        }
+        PayMethod method = PayMethod.fromCode(rawPayMethod)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "不支持的支付方式"));
+        if (!PayMethod.isSelectableForPay(method)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择有效的在线支付方式");
+        }
+        return method;
+    }
+
+    private String generateTradeNo(LocalDateTime now) {
+        int rand = ThreadLocalRandom.current().nextInt(10000);
+        return "SM" + now.format(TRADE_NO_TIME_FMT) + String.format("%04d", rand);
     }
 
     private boolean doCancelIfExpired(Long appointmentId) {

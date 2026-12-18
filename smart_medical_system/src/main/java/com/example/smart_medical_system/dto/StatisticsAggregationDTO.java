@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
@@ -28,6 +29,18 @@ public final class StatisticsAggregationDTO {
         private long todayCount;
         private long amCount;
         private long pmCount;
+        private BigDecimal totalRevenue;
+        private BigDecimal todayRevenue;
+        private BigDecimal refundedAmount;
+        private long refundedCount;
+
+        public AppointmentSummaryStats(long totalCount, long paidCount, long completedCount, long inProgressCount,
+                                       long unpaidCount, long cancelledCount, long paidWaitingCount, long todayCount,
+                                       long amCount, long pmCount) {
+            this(totalCount, paidCount, completedCount, inProgressCount, unpaidCount, cancelledCount,
+                    paidWaitingCount, todayCount, amCount, pmCount,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0L);
+        }
     }
 
     @Data
@@ -38,6 +51,11 @@ public final class StatisticsAggregationDTO {
         private int totalCount;
         private int paidCount;
         private int completedCount;
+        private BigDecimal revenue;
+
+        public DailyAppointmentStat(LocalDate appointmentDate, int totalCount, int paidCount, int completedCount) {
+            this(appointmentDate, totalCount, paidCount, completedCount, BigDecimal.ZERO);
+        }
     }
 
     @Data
@@ -47,6 +65,11 @@ public final class StatisticsAggregationDTO {
         private Long deptId;
         private long appointmentCount;
         private long paidCount;
+        private BigDecimal revenue;
+
+        public DepartmentAppointmentStat(Long deptId, long appointmentCount, long paidCount) {
+            this(deptId, appointmentCount, paidCount, BigDecimal.ZERO);
+        }
     }
 
     @Data

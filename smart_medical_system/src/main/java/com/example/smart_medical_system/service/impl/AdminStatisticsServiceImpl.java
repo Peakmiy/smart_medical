@@ -30,6 +30,8 @@ import com.example.smart_medical_system.service.AdminStatisticsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -140,20 +142,23 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
             int total = stat == null ? 0 : stat.getTotalCount();
             int paid = stat == null ? 0 : stat.getPaidCount();
             int completed = stat == null ? 0 : stat.getCompletedCount();
+            BigDecimal revenue = safeAmount(stat == null ? null : stat.getRevenue());
             String label = "week".equals(normalizedRange)
                     ? WEEKDAY_LABELS[idx] + " (" + date.format(SHORT_DATE_FMT) + ")"
                     : date.format(SHORT_DATE_FMT);
-            trend.add(new TrendPoint(date.toString(), label, total, paid, completed));
+            trend.add(new TrendPoint(date.toString(), label, total, paid, completed, revenue));
             idx++;
         }
 
-        // 3. 按科室聚合预约量与未来 7 天排班负载
+        // 3. 按科室聚合预约量、挂号净营收与未来 7 天排班负载
         Map<Long, Long> deptApptCount = new HashMap<>(deptApptRows.size());
         Map<Long, Long> deptPaidCount = new HashMap<>(deptApptRows.size());
+        Map<Long, BigDecimal> deptRevenueMap = new HashMap<>(deptApptRows.size());
         for (DepartmentAppointmentStat row : deptApptRows) {
             if (row != null && row.getDeptId() != null) {
                 deptApptCount.put(row.getDeptId(), row.getAppointmentCount());
                 deptPaidCount.put(row.getDeptId(), row.getPaidCount());
+                deptRevenueMap.put(row.getDeptId(), safeAmount(row.getRevenue()));
             }
         }
 
@@ -192,6 +197,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
             int docCnt = deptActiveDoctorCount.getOrDefault(deptId, 0);
             long apptCnt = deptApptCount.getOrDefault(deptId, 0L);
             long paidCnt = deptPaidCount.getOrDefault(deptId, 0L);
+            BigDecimal deptRev = deptRevenueMap.getOrDefault(deptId, safeAmount(null));
             int upCap = deptUpcomingCapacity.getOrDefault(deptId, 0);
             int upRes = deptUpcomingReserved.getOrDefault(deptId, 0);
             departmentStats.add(new DepartmentStatItem(
@@ -200,6 +206,7 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
                     docCnt,
                     apptCnt,
                     paidCnt,
+                    deptRev,
                     upCap,
                     upRes,
                     calcRate(upRes, upCap)
@@ -241,7 +248,11 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
                 aiDiagnosisCount,
                 totalUpcomingCapacity,
                 totalUpcomingReserved,
-                calcRate(totalUpcomingReserved, totalUpcomingCapacity)
+                calcRate(totalUpcomingReserved, totalUpcomingCapacity),
+                safeAmount(apptSummary.getTotalRevenue()),
+                safeAmount(apptSummary.getTodayRevenue()),
+                safeAmount(apptSummary.getRefundedAmount()),
+                apptSummary.getRefundedCount()
         );
 
         return new AdminStatisticsOverviewVO(
@@ -274,6 +285,10 @@ public class AdminStatisticsServiceImpl implements AdminStatisticsService {
 
     private long safeCount(Long count) {
         return count == null ? 0L : count;
+    }
+
+    private BigDecimal safeAmount(BigDecimal amount) {
+        return (amount == null ? BigDecimal.ZERO : amount).setScale(2, RoundingMode.HALF_UP);
     }
 
     private <T> List<T> safeList(List<T> list) {

@@ -4,6 +4,7 @@ import com.example.smart_medical_system.common.Result;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.AppointmentConfigVO;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
+import com.example.smart_medical_system.dto.AppointmentPayRequest;
 import com.example.smart_medical_system.service.AppointmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -38,9 +39,10 @@ public class AppointmentController {
     }
 
     @PutMapping("/api/appointments/{id}/pay")
-    public Result<?> pay(@PathVariable Long id) {
-        appointmentService.pay(id, AuthContext.getCurrentUserId());
-        return Result.ok();
+    public Result<?> pay(@PathVariable Long id,
+                         @RequestBody(required = false) AppointmentPayRequest req) {
+        String payMethod = req == null ? null : req.getPayMethod();
+        return Result.ok(appointmentService.pay(id, AuthContext.getCurrentUserId(), payMethod));
     }
 
     @PutMapping("/api/appointments/{id}/cancel")

@@ -42,7 +42,12 @@
               <h3>{{ d.name }}</h3>
               <span v-if="d.title" class="sm-badge sm-badge-primary">{{ d.title }}</span>
             </div>
-            <div class="doctor-dept">{{ deptName || '门诊科室' }}</div>
+            <div class="doctor-sub-row">
+              <span class="doctor-dept">{{ deptName || '门诊科室' }}</span>
+              <span class="fee-pill" :class="{ free: isFreeFee(resolveDoctorFee(d)) }">
+                {{ isFreeFee(resolveDoctorFee(d)) ? '免费义诊' : `挂号费 ${formatMoney(resolveDoctorFee(d))}` }}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -76,6 +81,7 @@ import { Search, Calendar } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
 import UserAvatar from '@/components/UserAvatar.vue'
+import { resolveDoctorFee, isFreeFee, formatMoney } from '@/utils/payment'
 
 const route = useRoute()
 const router = useRouter()
@@ -184,9 +190,35 @@ onMounted(async () => {
   color: var(--sm-text);
 }
 
+.doctor-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .doctor-dept {
   font-size: 13px;
   color: var(--sm-text-muted);
+}
+
+.fee-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.fee-pill.free {
+  color: #047857;
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.28);
 }
 
 .doctor-specialty {

@@ -14,6 +14,8 @@ public interface AppointmentService {
 
     void pay(Long appointmentId, Long patientId);
 
+    Appointment pay(Long appointmentId, Long patientId, String payMethod);
+
     void cancel(Long appointmentId, Long patientId);
 
     Page<Appointment> listByPatient(Long patientId, String status, int page, int size);

@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Data
@@ -42,6 +43,10 @@ public class AdminStatisticsOverviewVO {
         private long upcomingCapacity;
         private long upcomingReserved;
         private double upcomingUtilizationRate;
+        private BigDecimal totalRevenue;
+        private BigDecimal todayRevenue;
+        private BigDecimal refundedAmount;
+        private long refundedAppointments;
     }
 
     @Data
@@ -53,6 +58,7 @@ public class AdminStatisticsOverviewVO {
         private int total;
         private int paid;
         private int completed;
+        private BigDecimal revenue;
     }
 
     @Data
@@ -73,6 +79,7 @@ public class AdminStatisticsOverviewVO {
         private int doctorCount;
         private long appointmentCount;
         private long paidCount;
+        private BigDecimal revenue;
         private int upcomingCapacity;
         private int upcomingReserved;
         private double utilizationRate;

@@ -75,6 +75,19 @@
             <el-tag effect="plain" size="small">{{ formatPeriod(row.period) }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="挂号费" width="140">
+          <template #default="{ row }">
+            <div class="fee-cell">
+              <span class="fee-num" :class="{ free: isFreeFee(row.fee) }">
+                {{ formatFeeLabel(row.fee) }}
+              </span>
+              <span v-if="row.refundStatus === 'REFUNDED'" class="refund-chip">已退款</span>
+              <span v-else-if="row.payMethod" class="pay-method-sub">
+                {{ formatPayMethodLabel(row.payMethod) }}
+              </span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
             <span class="sm-badge" :class="statusClass(row.status)">
@@ -119,6 +132,7 @@ import { doctorApi } from '@/api/doctor'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { subscribeNotifications } from '@/utils/notificationSocket'
 import { getLocalTodayStr } from '@/utils/scheduleCalendar'
+import { formatFeeLabel, formatPayMethodLabel, isFreeFee } from '@/utils/payment'
 
 const router = useRouter()
 const todayStr = getLocalTodayStr()
@@ -322,5 +336,38 @@ watch([tab, selectedDate], () => load())
 
 .no-action {
   color: var(--sm-text-muted);
+}
+
+.fee-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fee-num {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #b45309;
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.fee-num.free {
+  color: #047857;
+}
+
+.pay-method-sub {
+  font-size: 11.5px;
+  color: var(--sm-text-muted);
+}
+
+.refund-chip {
+  display: inline-block;
+  width: fit-content;
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.28);
 }
 </style>

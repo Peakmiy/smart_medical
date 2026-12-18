@@ -25,11 +25,20 @@
           <el-descriptions-item label="就诊时段">
             <el-tag type="primary" effect="light">{{ formatPeriod(query.period) }}</el-tag>
           </el-descriptions-item>
+          <el-descriptions-item label="挂号费用">
+            <span v-if="isFreeFee(doctorFee)" class="fee-free-tag">免费义诊（¥0.00）</span>
+            <strong v-else class="fee-val">{{ formatMoney(doctorFee) }}</strong>
+          </el-descriptions-item>
         </el-descriptions>
 
         <div class="notice-box">
           <el-icon><InfoFilled /></el-icon>
-          <span>提交预约后请在「我的预约」完成在线支付，医生确认接诊后即可进入在线问诊。</span>
+          <span v-if="isFreeFee(doctorFee)">
+            当前为免费义诊号，提交后将直接预约成功并等待医生接诊，无需额外支付。
+          </span>
+          <span v-else>
+            提交预约后请在「我的预约」完成在线支付（挂号费 {{ formatMoney(doctorFee) }}），医生确认接诊后即可进入在线问诊。
+          </span>
         </div>
 
         <div class="action-row">
@@ -50,6 +59,7 @@ import { ElMessage } from 'element-plus'
 import { Calendar, InfoFilled } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
+import { resolveDoctorFee, isFreeFee, formatMoney } from '@/utils/payment'
 
 const route = useRoute()
 const router = useRouter()
@@ -65,6 +75,8 @@ const doctorDisplay = computed(() => {
   }
   return query.doctorId ? `医生 #${query.doctorId}` : '-'
 })
+
+const doctorFee = computed(() => resolveDoctorFee(doctor.value))
 
 function formatPeriod(period: string) {
   if (!period) return '-'
@@ -94,13 +106,17 @@ onMounted(async () => {
 async function submit() {
   loading.value = true
   try {
-    await patientApi.createAppointment({
+    const res = await patientApi.createAppointment({
       doctorId: Number(query.doctorId),
       scheduleId: Number(query.scheduleId),
       appointmentDate: query.date,
       period: query.period
     })
-    ElMessage.success('预约成功，请及时支付')
+    if (res.data?.status === 'PAID') {
+      ElMessage.success('预约成功（免费义诊），请等待医生接诊')
+    } else {
+      ElMessage.success('预约成功，请及时支付')
+    }
     router.push('/patient/appointments')
   } catch (e: any) {
     showApiError(e, '预约失败')
@@ -160,6 +176,22 @@ async function submit() {
 
 .highlight-val {
   color: var(--sm-primary);
+  font-weight: 700;
+}
+
+.fee-val {
+  color: #d97706;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.fee-free-tag {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 12.5px;
   font-weight: 700;
 }
 

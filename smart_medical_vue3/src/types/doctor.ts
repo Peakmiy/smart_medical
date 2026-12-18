@@ -3,6 +3,7 @@ export interface Doctor {
   name: string;
   username: string;
   title: string;
+  consultationFee?: number;
   deptId: number;
   gender: number;
   specialty: string;

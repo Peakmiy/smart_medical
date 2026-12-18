@@ -25,4 +25,5 @@ export const adminApi = {
   getAppointmentTrend: () => api.get('/admin/statistics/appointments/trend'),
   getStatisticsOverview: (params?: { range?: 'recent' | 'past7' | 'week' }) =>
     api.get('/admin/statistics/overview', { params }),
+  getAppointmentConfig: () => api.get('/appointments/config'),
 }

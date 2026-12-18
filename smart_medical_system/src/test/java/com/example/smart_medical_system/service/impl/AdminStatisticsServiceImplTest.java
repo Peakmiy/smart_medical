@@ -27,6 +27,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
@@ -109,20 +110,24 @@ class AdminStatisticsServiceImplTest {
                 1L, // paidWaiting
                 1L, // today
                 2L, // am
-                1L  // pm
+                1L, // pm
+                new BigDecimal("100.00"), // totalRevenue
+                new BigDecimal("50.00"),  // todayRevenue
+                new BigDecimal("30.00"),  // refundedAmount
+                1L  // refundedCount
         );
 
         when(departmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(dept1, dept2));
         when(doctorMapper.selectList(null)).thenReturn(List.of(doc1, doc2, disabledDoc));
         when(appointmentMapper.selectSummaryStats(today)).thenReturn(summaryStats);
         when(appointmentMapper.selectDailyTrend(today.minusDays(6), today.plusDays(7))).thenReturn(List.of(
-                new DailyAppointmentStat(today.minusDays(1), 1, 1, 1),
-                new DailyAppointmentStat(today, 1, 1, 0),
-                new DailyAppointmentStat(today.plusDays(1), 1, 0, 0)
+                new DailyAppointmentStat(today.minusDays(1), 1, 1, 1, new BigDecimal("50.00")),
+                new DailyAppointmentStat(today, 1, 1, 0, new BigDecimal("50.00")),
+                new DailyAppointmentStat(today.plusDays(1), 1, 0, 0, BigDecimal.ZERO)
         ));
         when(appointmentMapper.selectDepartmentStats()).thenReturn(List.of(
-                new DepartmentAppointmentStat(1L, 2L, 2L),
-                new DepartmentAppointmentStat(2L, 1L, 0L)
+                new DepartmentAppointmentStat(1L, 2L, 2L, new BigDecimal("100.00")),
+                new DepartmentAppointmentStat(2L, 1L, 0L, BigDecimal.ZERO)
         ));
         when(scheduleMapper.selectUpcomingLoadByDepartment(today, today.plusDays(6))).thenReturn(List.of(
                 new DepartmentScheduleLoadStat(1L, 20, 5)
@@ -151,11 +156,16 @@ class AdminStatisticsServiceImplTest {
         assertEquals(3, vo.getSummary().getTotalDoctorCount());
         assertEquals(24, vo.getSummary().getAiDiagnosisCount());
         assertEquals(25.0, vo.getSummary().getUpcomingUtilizationRate());
+        assertEquals(new BigDecimal("100.00"), vo.getSummary().getTotalRevenue());
+        assertEquals(new BigDecimal("50.00"), vo.getSummary().getTodayRevenue());
+        assertEquals(new BigDecimal("30.00"), vo.getSummary().getRefundedAmount());
+        assertEquals(1L, vo.getSummary().getRefundedAppointments());
 
         assertEquals(14, vo.getTrend().size());
         assertEquals(2, vo.getDepartmentStats().size());
         assertEquals("心血管内科", vo.getDepartmentStats().get(0).getDeptName());
         assertEquals(2, vo.getDepartmentStats().get(0).getAppointmentCount());
+        assertEquals(new BigDecimal("100.00"), vo.getDepartmentStats().get(0).getRevenue());
         assertEquals(25.0, vo.getDepartmentStats().get(0).getUtilizationRate());
 
         assertEquals(2, vo.getPeriodDistribution().size());

@@ -48,6 +48,7 @@ CREATE TABLE doctor (
     name VARCHAR(50) NOT NULL COMMENT '医生姓名',
     gender TINYINT DEFAULT 0 COMMENT '性别：0-未知 1-男 2-女',
     title VARCHAR(50) COMMENT '职称（主治医师/副主任医师/主任医师）',
+    consultation_fee DECIMAL(10,2) NOT NULL DEFAULT 15.00 COMMENT '挂号费（元），默认按职称分级：主任医师50/副主任医师30/主治医师15',
     specialty VARCHAR(500) COMMENT '擅长领域',
     intro TEXT COMMENT '个人简介',
     avatar VARCHAR(500) COMMENT '头像URL',
@@ -85,6 +86,11 @@ CREATE TABLE appointment (
     appointment_date DATE NOT NULL COMMENT '就诊日期',
     period VARCHAR(10) NOT NULL COMMENT '时段：AM-上午 PM-下午',
     status VARCHAR(20) DEFAULT 'UNPAID' COMMENT '状态：UNPAID-待支付 PAID-已支付 IN_PROGRESS-就诊中 COMPLETED-已完成 CANCELLED-已取消',
+    fee DECIMAL(10,2) NOT NULL DEFAULT 0.00 COMMENT '挂号费快照（元，下单时固化）',
+    pay_method VARCHAR(20) COMMENT '支付方式：WECHAT-微信支付 ALIPAY-支付宝 MEDICAL_INSURANCE-医保个人账户 FREE-免支付义诊',
+    pay_trade_no VARCHAR(64) COMMENT '模拟支付交易流水号',
+    refund_status VARCHAR(20) NOT NULL DEFAULT 'NONE' COMMENT '退款状态：NONE-未退款 REFUNDED-已退款',
+    refund_time DATETIME COMMENT '退款时间',
     create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
     pay_time DATETIME COMMENT '支付时间',
     update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',
@@ -221,6 +227,7 @@ CREATE TABLE ai_diagnosis_session (
 -- （对老库可以单独执行本段）
 -- ============================================================
 -- ALTER TABLE ai_diagnosis ADD COLUMN session_id BIGINT COMMENT '所属会话ID（nullable 兼容历史数据）' AFTER patient_id;
+-- 老库升级挂号费与支付/退款字段可直接执行 db/migration_consultation_fee.sql
 
 -- ============================================================
 -- 种子数据：管理员（默认密码 admin123，首次登录后请修改）
@@ -329,6 +336,14 @@ INSERT INTO doctor (dept_id, username, password, name, gender, title, specialty,
 (18, 'hujun',     '$2a$10$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW', '胡军',   1, '主任医师',   '多病共存综合管理、未分化症状首诊排查及老年综合评估',       '从事大内科及全科医学工作26年，擅长多系统共病用药整合与疑难初筛转诊。', 1),
 (18, 'liuxia',    '$2a$10$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW', '柳霞',   2, '副主任医师', '体检异常指标解读、高血压糖尿病社区规范随访及健康风险评估', '全科医学科副主任医师，临床工作14年，擅长个体化体检方案与慢病长期随访。', 1),
 (18, 'dingkai',   '$2a$10$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW', '丁凯',   1, '主治医师',   '发热咳嗽腹痛等常见病首诊、疫苗咨询及家庭健康管理指导',     '全科医学科主治医师，临床工作7年，沟通亲和，擅长常见多发病规范初诊处理。', 1);
+
+-- 按职称初始化全部种子医生的默认挂号费（主任医师 50 / 副主任医师 30 / 主治医师 15）
+UPDATE doctor
+SET consultation_fee = CASE title
+    WHEN '主任医师'   THEN 50.00
+    WHEN '副主任医师' THEN 30.00
+    ELSE 15.00
+END;
 
 -- ============================================================
 -- 种子数据：患者（共 15 名，密码均由 DataInitializer 初始化为 123456）

@@ -24,15 +24,20 @@
 
     <div v-else-if="list.length" class="appoint-grid">
       <div v-for="a in list" :key="a.id" class="appoint-card sm-surface-card">
-        <div class="card-top">
-          <div class="card-id">
-            <span class="id-label">预约单</span>
-            <strong>#{{ a.id }}</strong>
+          <div class="card-top">
+            <div class="card-id">
+              <span class="id-label">预约单</span>
+              <strong>#{{ a.id }}</strong>
+            </div>
+            <div class="card-top-right">
+              <span class="fee-tag" :class="{ free: isFreeFee(a.fee) }">
+                {{ formatFeeLabel(a.fee) }}
+              </span>
+              <span class="sm-badge" :class="statusClass(a.status)">
+                {{ statusText(a.status) }}
+              </span>
+            </div>
           </div>
-          <span class="sm-badge" :class="statusClass(a.status)">
-            {{ statusText(a.status) }}
-          </span>
-        </div>
 
         <div class="card-body">
           <div class="doc-row">
@@ -70,6 +75,21 @@
               支付已超时，系统正在自动取消并释放号源...
             </span>
           </div>
+
+          <div v-if="a.payTime || a.refundStatus === 'REFUNDED'" class="payment-meta">
+            <div v-if="a.payMethod || a.payMethodLabel" class="payment-meta-row">
+              <span class="meta-label">支付方式</span>
+              <span class="meta-val">{{ formatPayMethodLabel(a.payMethod, a.payMethodLabel) }}</span>
+            </div>
+            <div v-if="a.payTradeNo" class="payment-meta-row">
+              <span class="meta-label">交易流水</span>
+              <span class="meta-val mono">{{ a.payTradeNo }}</span>
+            </div>
+            <div v-if="a.refundStatus === 'REFUNDED'" class="refund-banner">
+              <span>已原路退款 {{ formatMoney(a.fee) }}</span>
+              <span v-if="a.refundTime" class="refund-time">{{ formatDateTime(a.refundTime) }}</span>
+            </div>
+          </div>
         </div>
 
         <div class="card-actions">
@@ -78,7 +98,7 @@
             plain
             type="danger"
             size="small"
-            @click="doCancel(a.id)"
+            @click="doCancel(a)"
           >
             取消预约
           </el-button>
@@ -87,9 +107,18 @@
             type="primary"
             size="small"
             :disabled="isOrderExpired(a)"
-            @click="doPay(a.id)"
+            @click="openCashier(a)"
           >
-            {{ isOrderExpired(a) ? '已超时' : '立即支付' }}
+            {{ isOrderExpired(a) ? '已超时' : `立即支付 ${formatMoney(a.fee)}` }}
+          </el-button>
+          <el-button
+            v-if="a.status === 'PAID'"
+            plain
+            type="danger"
+            size="small"
+            @click="doCancel(a)"
+          >
+            {{ isFreeFee(a.fee) ? '取消预约' : '取消并退款' }}
           </el-button>
           <el-button
             v-if="a.status === 'PAID'"
@@ -139,6 +168,14 @@
         @current-change="load()"
       />
     </div>
+
+    <PaymentCashierDialog
+      v-model="cashierVisible"
+      :appointment="cashierAppointment"
+      :remaining-seconds="cashierAppointment ? getRemainingSeconds(cashierAppointment) : null"
+      @paid="onCashierPaid"
+      @expired="load()"
+    />
   </div>
 </template>
 
@@ -150,7 +187,9 @@ import { Plus, Calendar, ChatDotRound, Document, Clock } from '@element-plus/ico
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
 import UserAvatar from '@/components/UserAvatar.vue'
+import PaymentCashierDialog from '@/components/PaymentCashierDialog.vue'
 import { subscribeNotifications } from '@/utils/notificationSocket'
+import { formatFeeLabel, formatMoney, formatPayMethodLabel, isFreeFee } from '@/utils/payment'
 
 const router = useRouter()
 const activeTab = ref('all')
@@ -161,6 +200,8 @@ const total = ref(0)
 const loading = ref(false)
 const nowMs = ref(Date.now())
 const unpaidTimeoutMinutes = ref(15)
+const cashierVisible = ref(false)
+const cashierAppointment = ref<any | null>(null)
 let countdownTimer: number | null = null
 let expiredRefreshTimer: number | null = null
 const refreshedExpiredIds = new Set<number>()
@@ -292,28 +333,34 @@ function onTabChange() {
   load()
 }
 
-async function doPay(id: number) {
-  try {
-    await patientApi.payAppointment(id)
-    ElMessage.success('支付成功，请等待医生确认接诊')
-    load()
-  } catch (e: any) {
-    showApiError(e, '支付失败')
-    if (String(e?.response?.data?.message || '').includes('超时')) {
-      load()
-    }
-  }
+function formatDateTime(raw?: string | null) {
+  if (!raw) return ''
+  return String(raw).replace('T', ' ').slice(0, 16)
 }
 
-async function doCancel(id: number) {
+function openCashier(appt: any) {
+  cashierAppointment.value = appt
+  cashierVisible.value = true
+}
+
+function onCashierPaid() {
+  load()
+}
+
+async function doCancel(appt: any) {
+  const isPaidRefund = appt?.status === 'PAID' && !isFreeFee(appt?.fee)
+  const confirmMessage = isPaidRefund
+    ? `确定要取消该预约吗？取消后号源将立即释放，已支付挂号费 ${formatMoney(appt.fee)} 将自动原路退回（${formatPayMethodLabel(appt.payMethod, appt.payMethodLabel)}）。`
+    : '确定要取消该预约吗？取消后号源将释放。'
+  const confirmTitle = isPaidRefund ? '取消预约并退款' : '取消预约'
   try {
-    await ElMessageBox.confirm('确定要取消该预约吗？取消后号源将释放。', '取消预约', {
-      confirmButtonText: '确认取消',
+    await ElMessageBox.confirm(confirmMessage, confirmTitle, {
+      confirmButtonText: isPaidRefund ? '确认取消并退款' : '确认取消',
       cancelButtonText: '暂不取消',
       type: 'warning'
     })
-    await patientApi.cancelAppointment(id)
-    ElMessage.success('预约已取消')
+    await patientApi.cancelAppointment(appt.id)
+    ElMessage.success(isPaidRefund ? `预约已取消，挂号费 ${formatMoney(appt.fee)} 已原路退回` : '预约已取消')
     load()
   } catch (e: any) {
     if (e !== 'cancel' && e !== 'close') {
@@ -407,6 +454,79 @@ onBeforeUnmount(() => {
   align-items: center;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--sm-border-light);
+}
+
+.card-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fee-tag {
+  font-size: 13px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.fee-tag.free {
+  color: #047857;
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.payment-meta {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.payment-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.meta-label {
+  color: var(--sm-text-muted);
+}
+
+.meta-val {
+  color: var(--sm-text);
+  font-weight: 500;
+}
+
+.meta-val.mono {
+  font-family: var(--sm-font-mono, monospace);
+  font-size: 12px;
+}
+
+.refund-banner {
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--sm-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #047857;
+  font-weight: 600;
+}
+
+.refund-time {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--sm-text-muted);
 }
 
 .card-id {

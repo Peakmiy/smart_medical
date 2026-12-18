@@ -117,6 +117,41 @@
       </el-col>
     </el-row>
 
+    <!-- 挂号营收概览条 -->
+    <el-row :gutter="16" class="revenue-row" v-loading="loading">
+      <el-col :xs="24" :md="14">
+        <div class="revenue-banner sm-surface-card">
+          <div class="rev-item">
+            <span class="rev-label">累计挂号净营收（排除已退款）</span>
+            <strong class="rev-val is-primary">{{ formatMoney(overview.summary.totalRevenue) }}</strong>
+          </div>
+          <div class="rev-divider" />
+          <div class="rev-item">
+            <span class="rev-label">今日挂号营收</span>
+            <strong class="rev-val is-today">{{ formatMoney(overview.summary.todayRevenue) }}</strong>
+          </div>
+          <div class="rev-divider" />
+          <div class="rev-item">
+            <span class="rev-label">有效均单挂号费</span>
+            <strong class="rev-val">{{ formatMoney(averageFeePerPaid) }}</strong>
+          </div>
+        </div>
+      </el-col>
+      <el-col :xs="24" :md="10">
+        <div class="revenue-banner sm-surface-card is-refund">
+          <div class="rev-item">
+            <span class="rev-label">累计退号退款总额</span>
+            <strong class="rev-val is-refund-val">{{ formatMoney(overview.summary.refundedAmount) }}</strong>
+          </div>
+          <div class="rev-divider" />
+          <div class="rev-item">
+            <span class="rev-label">已退款预约单数</span>
+            <strong class="rev-val">{{ overview.summary.refundedAppointments }} 单</strong>
+          </div>
+        </div>
+      </el-col>
+    </el-row>
+
     <!-- 第二行：预约趋势组合图 + 预约状态分布环形图 -->
     <el-row :gutter="20" class="chart-row">
       <el-col :xs="24" :lg="16">
@@ -127,7 +162,7 @@
                 <span class="card-title">预约趋势多维分析</span>
                 <span class="card-desc">{{ rangeDesc }}</span>
               </div>
-              <el-tag type="info" effect="plain" size="small">总预约 / 已支付 / 已完成</el-tag>
+              <el-tag type="info" effect="plain" size="small">总预约 / 已支付 / 已完成 / 挂号营收</el-tag>
             </div>
           </template>
           <div ref="trendChartRef" class="chart-canvas chart-lg"></div>
@@ -266,6 +301,11 @@
             <span class="num-success">{{ row.paidCount }}</span>
           </template>
         </el-table-column>
+        <el-table-column prop="revenue" label="挂号营收" width="130" align="right" sortable>
+          <template #default="{ row }">
+            <span class="num-revenue">{{ formatMoney(row.revenue) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="未来7天号源（已约 / 总数）" min-width="180" align="center">
           <template #default="{ row }">
             <span class="slot-text">
@@ -311,6 +351,7 @@ import {
 } from '@element-plus/icons-vue'
 import { adminApi } from '@/api/admin'
 import { showApiError } from '@/api'
+import { formatMoney } from '@/utils/payment'
 
 type RangeKey = 'recent' | 'past7' | 'week'
 
@@ -335,6 +376,10 @@ interface SummaryStats {
   upcomingCapacity: number
   upcomingReserved: number
   upcomingUtilizationRate: number
+  totalRevenue: number
+  todayRevenue: number
+  refundedAmount: number
+  refundedAppointments: number
 }
 
 interface TrendPoint {
@@ -343,6 +388,7 @@ interface TrendPoint {
   total: number
   paid: number
   completed: number
+  revenue: number
 }
 
 interface StatusItem {
@@ -357,6 +403,7 @@ interface DepartmentStatItem {
   doctorCount: number
   appointmentCount: number
   paidCount: number
+  revenue: number
   upcomingCapacity: number
   upcomingReserved: number
   utilizationRate: number
@@ -405,7 +452,11 @@ const createEmptyOverview = (): StatisticsOverview => ({
     aiDiagnosisCount: 0,
     upcomingCapacity: 0,
     upcomingReserved: 0,
-    upcomingUtilizationRate: 0
+    upcomingUtilizationRate: 0,
+    totalRevenue: 0,
+    todayRevenue: 0,
+    refundedAmount: 0,
+    refundedAppointments: 0
   },
   trend: [],
   statusDistribution: [],
@@ -450,6 +501,13 @@ const rangeDesc = computed(() => {
 })
 
 const topDepartments = computed(() => overview.value.departmentStats.slice(0, 10))
+
+const averageFeePerPaid = computed(() => {
+  const paid = Number(overview.value.summary.paidAppointments || 0)
+  const rev = Number(overview.value.summary.totalRevenue || 0)
+  if (paid <= 0) return 0
+  return rev / paid
+})
 
 const filteredDepartments = computed(() => {
   const kw = deptKeyword.value.trim().toLowerCase()
@@ -506,6 +564,7 @@ function renderTrendChart() {
   const totals = points.map(p => p.total)
   const paids = points.map(p => p.paid)
   const completeds = points.map(p => p.completed)
+  const revenues = points.map(p => Number(p.revenue || 0))
 
   trendChart.setOption({
     tooltip: {
@@ -523,7 +582,7 @@ function renderTrendChart() {
       itemHeight: 8,
       textStyle: { color: '#64748B', fontSize: 12 }
     },
-    grid: { top: 36, right: 18, bottom: 28, left: 40 },
+    grid: { top: 36, right: 56, bottom: 28, left: 40 },
     xAxis: {
       type: 'category',
       data: labels,
@@ -531,16 +590,28 @@ function renderTrendChart() {
       axisTick: { show: false },
       axisLabel: { color: '#64748B', fontSize: 12 }
     },
-    yAxis: {
-      type: 'value',
-      minInterval: 1,
-      splitLine: { lineStyle: { color: '#F1F5F9', type: 'dashed' } },
-      axisLabel: { color: '#64748B', fontSize: 12 }
-    },
+    yAxis: [
+      {
+        type: 'value',
+        name: '单数',
+        minInterval: 1,
+        nameTextStyle: { color: '#94A3B8', fontSize: 11 },
+        splitLine: { lineStyle: { color: '#F1F5F9', type: 'dashed' } },
+        axisLabel: { color: '#64748B', fontSize: 12 }
+      },
+      {
+        type: 'value',
+        name: '营收(元)',
+        nameTextStyle: { color: '#D97706', fontSize: 11 },
+        splitLine: { show: false },
+        axisLabel: { color: '#D97706', fontSize: 11, formatter: '¥{value}' }
+      }
+    ],
     series: [
       {
         name: '总预约',
         type: 'bar',
+        yAxisIndex: 0,
         barMaxWidth: 26,
         data: totals,
         itemStyle: {
@@ -554,6 +625,7 @@ function renderTrendChart() {
       {
         name: '已支付',
         type: 'line',
+        yAxisIndex: 0,
         smooth: true,
         symbol: 'circle',
         symbolSize: 6,
@@ -570,12 +642,24 @@ function renderTrendChart() {
       {
         name: '已完成',
         type: 'line',
+        yAxisIndex: 0,
         smooth: true,
         symbol: 'circle',
         symbolSize: 6,
         data: completeds,
         lineStyle: { width: 2.5, color: '#10B981' },
         itemStyle: { color: '#10B981' }
+      },
+      {
+        name: '挂号营收(元)',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbol: 'diamond',
+        symbolSize: 7,
+        data: revenues,
+        lineStyle: { width: 2.5, type: 'dashed', color: '#F59E0B' },
+        itemStyle: { color: '#F59E0B' }
       }
     ]
   }, true)
@@ -1103,6 +1187,66 @@ onBeforeUnmount(() => {
 .num-success {
   color: var(--sm-success);
   font-weight: 600;
+}
+
+.num-revenue {
+  color: #b45309;
+  font-weight: 700;
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.revenue-row {
+  margin-bottom: 20px;
+}
+
+.revenue-banner {
+  padding: 16px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  border-left: 4px solid #f59e0b;
+}
+
+.revenue-banner.is-refund {
+  border-left-color: #64748b;
+}
+
+.rev-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rev-label {
+  font-size: 12px;
+  color: var(--sm-text-muted);
+}
+
+.rev-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--sm-text);
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.rev-val.is-primary {
+  color: #b45309;
+}
+
+.rev-val.is-today {
+  color: var(--sm-primary);
+}
+
+.rev-val.is-refund-val {
+  color: #64748b;
+}
+
+.rev-divider {
+  width: 1px;
+  height: 32px;
+  background: var(--sm-border-light);
 }
 
 .slot-text {

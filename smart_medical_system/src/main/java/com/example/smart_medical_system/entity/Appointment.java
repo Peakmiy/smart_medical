@@ -2,6 +2,7 @@ package com.example.smart_medical_system.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
 import lombok.Data;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -16,6 +17,11 @@ public class Appointment {
     private LocalDate appointmentDate;
     private String period;
     private String status;
+    private BigDecimal fee;
+    private String payMethod;
+    private String payTradeNo;
+    private String refundStatus;
+    private LocalDateTime refundTime;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
     private LocalDateTime payTime;

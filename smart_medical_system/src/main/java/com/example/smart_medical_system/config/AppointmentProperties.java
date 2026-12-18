@@ -4,6 +4,11 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 @Data
 @Component
 @ConfigurationProperties(prefix = "appointment")
@@ -54,6 +59,19 @@ public class AppointmentProperties {
      */
     private long stockTtlHours = 24;
 
+    /**
+     * 按医生职称分级的默认挂号费配置（单位：元）。
+     */
+    private DefaultFee defaultFee = new DefaultFee();
+
+    @Data
+    public static class DefaultFee {
+        private BigDecimal attending = new BigDecimal("15.00");
+        private BigDecimal associateChief = new BigDecimal("30.00");
+        private BigDecimal chief = new BigDecimal("50.00");
+        private BigDecimal fallback = new BigDecimal("15.00");
+    }
+
     public long getEffectiveUnpaidTimeoutMinutes() {
         return Math.max(1L, unpaidTimeoutMinutes);
     }
@@ -68,5 +86,39 @@ public class AppointmentProperties {
 
     public long getEffectiveStockTtlHours() {
         return Math.max(1L, stockTtlHours);
+    }
+
+    public BigDecimal getEffectiveFallbackFee() {
+        return normalizeFee(defaultFee == null ? null : defaultFee.getFallback(), new BigDecimal("15.00"));
+    }
+
+    public BigDecimal resolveDefaultFeeByTitle(String title) {
+        DefaultFee cfg = defaultFee == null ? new DefaultFee() : defaultFee;
+        if (title != null) {
+            String trimmed = title.trim();
+            if ("主任医师".equals(trimmed)) {
+                return normalizeFee(cfg.getChief(), new BigDecimal("50.00"));
+            }
+            if ("副主任医师".equals(trimmed)) {
+                return normalizeFee(cfg.getAssociateChief(), new BigDecimal("30.00"));
+            }
+            if ("主治医师".equals(trimmed)) {
+                return normalizeFee(cfg.getAttending(), new BigDecimal("15.00"));
+            }
+        }
+        return getEffectiveFallbackFee();
+    }
+
+    public Map<String, BigDecimal> getTitleDefaultFeeMap() {
+        Map<String, BigDecimal> map = new LinkedHashMap<>();
+        map.put("主治医师", resolveDefaultFeeByTitle("主治医师"));
+        map.put("副主任医师", resolveDefaultFeeByTitle("副主任医师"));
+        map.put("主任医师", resolveDefaultFeeByTitle("主任医师"));
+        return map;
+    }
+
+    private BigDecimal normalizeFee(BigDecimal value, BigDecimal defaultVal) {
+        BigDecimal effective = (value == null || value.compareTo(BigDecimal.ZERO) < 0) ? defaultVal : value;
+        return effective.setScale(2, RoundingMode.HALF_UP);
     }
 }

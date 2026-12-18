@@ -258,6 +258,24 @@ INSERT INTO appointment (patient_id, doctor_id, schedule_id, appointment_date, p
     CONCAT(CURDATE(), ' 10:29:00'),
     CONCAT(CURDATE(), ' 10:29:00'));
 
+-- 回填测试预约的挂号费快照、模拟支付方式与流水号（与医生当前挂号费一致）
+UPDATE appointment a
+INNER JOIN doctor d ON a.doctor_id = d.id
+SET a.fee = COALESCE(d.consultation_fee, 15.00),
+    a.pay_method = CASE
+        WHEN a.pay_time IS NULL THEN NULL
+        WHEN COALESCE(d.consultation_fee, 15.00) = 0 THEN 'FREE'
+        WHEN MOD(a.id, 3) = 0 THEN 'MEDICAL_INSURANCE'
+        WHEN MOD(a.id, 3) = 1 THEN 'WECHAT'
+        ELSE 'ALIPAY'
+    END,
+    a.pay_trade_no = CASE
+        WHEN a.pay_time IS NULL THEN NULL
+        ELSE CONCAT('SM', DATE_FORMAT(a.pay_time, '%Y%m%d%H%i%s'), LPAD(a.id, 4, '0'))
+    END,
+    a.refund_status = 'NONE',
+    a.refund_time = NULL;
+
 
 -- ============================================================
 -- 3. 问诊会话表 consultation（12 条：9 条已完成 + 3 条进行中）

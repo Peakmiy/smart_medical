@@ -37,6 +37,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -553,8 +554,114 @@ class AppointmentServiceImplTest {
         appointmentProperties.setUnpaidTimeoutMinutes(1);
         AppointmentConfigVO config = appointmentService.getConfig();
         assertEquals(1L, config.getUnpaidTimeoutMinutes());
+        assertEquals(new BigDecimal("15.00"), config.getTitleDefaultFees().get("主治医师"));
+        assertEquals(new BigDecimal("30.00"), config.getTitleDefaultFees().get("副主任医师"));
+        assertEquals(new BigDecimal("50.00"), config.getTitleDefaultFees().get("主任医师"));
+        assertEquals(new BigDecimal("15.00"), config.getFallbackFee());
 
         appointmentProperties.setUnpaidTimeoutMinutes(0);
         assertEquals(1L, appointmentService.getConfig().getUnpaidTimeoutMinutes());
+    }
+
+    @Test
+    void create_snapshotsDoctorConsultationFeeAndSupportsFreeClinicDirectPaid() {
+        AppointmentLockService.LockHandle handle = AppointmentLockService.LockHandle.acquired("lock:appt:create:9:51", "tok-free");
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        Schedule schedule = new Schedule();
+        schedule.setId(51L);
+        schedule.setDoctorId(8L);
+        schedule.setScheduleDate(LocalDate.now().plusDays(1));
+        schedule.setPeriod("PM");
+        schedule.setStatus(1);
+
+        Doctor freeDoctor = new Doctor();
+        freeDoctor.setId(8L);
+        freeDoctor.setTitle("主任医师");
+        freeDoctor.setConsultationFee(BigDecimal.ZERO);
+        freeDoctor.setStatus(1);
+
+        when(appointmentLockService.tryLockCreate(9L, 51L)).thenReturn(handle);
+        when(transactionManager.getTransaction(any())).thenReturn(txStatus);
+        when(scheduleMapper.selectById(51L)).thenReturn(schedule);
+        when(doctorMapper.selectById(8L)).thenReturn(freeDoctor);
+        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        doAnswer(inv -> {
+            Appointment a = inv.getArgument(0);
+            a.setId(310L);
+            return 1;
+        }).when(appointmentMapper).insert(any(Appointment.class));
+
+        AppointmentCreateRequest req = new AppointmentCreateRequest();
+        req.setScheduleId(51L);
+
+        Appointment created = appointmentService.create(9L, req);
+
+        assertEquals(310L, created.getId());
+        assertEquals(new BigDecimal("0.00"), created.getFee());
+        assertEquals("PAID", created.getStatus());
+        assertEquals("FREE", created.getPayMethod());
+        assertEquals("NONE", created.getRefundStatus());
+        assertNotNull(created.getPayTime());
+        assertNotNull(created.getPayTradeNo());
+        assertTrue(created.getPayTradeNo().startsWith("SM"));
+        verify(delayQueueService, never()).enqueue(any(), any());
+        verify(realtimeNotificationService).notifyDoctorAppointmentCreated(created);
+        verify(realtimeNotificationService).notifyDoctorAppointmentPaid(created);
+    }
+
+    @Test
+    void pay_recordsPayMethodTradeNoAndRejectsInvalidPayMethod() {
+        Appointment active = new Appointment();
+        active.setId(105L);
+        active.setPatientId(9L);
+        active.setStatus("UNPAID");
+        active.setFee(new BigDecimal("30.00"));
+        active.setCreateTime(LocalDateTime.now().minusMinutes(2));
+
+        when(appointmentMapper.selectById(105L)).thenReturn(active);
+        when(appointmentMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        Appointment paid = appointmentService.pay(105L, 9L, "ALIPAY");
+
+        assertEquals("PAID", paid.getStatus());
+        assertEquals("ALIPAY", paid.getPayMethod());
+        assertNotNull(paid.getPayTradeNo());
+        assertTrue(paid.getPayTradeNo().startsWith("SM"));
+        assertNotNull(paid.getPayTime());
+        verify(delayQueueService).remove(105L);
+        verify(realtimeNotificationService).notifyDoctorAppointmentPaid(active);
+
+        BusinessException invalidEx = assertThrows(BusinessException.class,
+                () -> appointmentService.pay(105L, 9L, "CRYPTO"));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), invalidEx.getCode());
+
+        BusinessException freeEx = assertThrows(BusinessException.class,
+                () -> appointmentService.pay(105L, 9L, "FREE"));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), freeEx.getCode());
+    }
+
+    @Test
+    void cancel_paidAppointmentMarksRefundedAndReleasesSlot() {
+        LocalDate date = LocalDate.now().plusDays(1);
+        Appointment paid = new Appointment();
+        paid.setId(106L);
+        paid.setPatientId(9L);
+        paid.setDoctorId(7L);
+        paid.setScheduleId(50L);
+        paid.setAppointmentDate(date);
+        paid.setStatus("PAID");
+        paid.setFee(new BigDecimal("50.00"));
+
+        when(appointmentMapper.selectById(106L)).thenReturn(paid);
+        when(appointmentMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(scheduleMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> appointmentService.cancel(106L, 9L));
+        verify(appointmentMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(scheduleMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(scheduleCacheService).evict(7L, date);
+        verify(delayQueueService).remove(106L);
+        verify(realtimeNotificationService).notifyDoctorAppointmentCancelled(paid);
     }
 }

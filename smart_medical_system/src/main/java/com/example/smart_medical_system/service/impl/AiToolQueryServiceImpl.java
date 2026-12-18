@@ -3,13 +3,16 @@ package com.example.smart_medical_system.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
+import com.example.smart_medical_system.enums.PayMethod;
 import com.example.smart_medical_system.enums.PeriodEnum;
+import com.example.smart_medical_system.enums.RefundStatus;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
@@ -19,6 +22,8 @@ import com.example.smart_medical_system.service.ScheduleCacheService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -57,6 +62,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
     private final DoctorMapper doctorMapper;
     private final AppointmentMapper appointmentMapper;
     private final PatientMapper patientMapper;
+    private final AppointmentProperties appointmentProperties;
 
     @Override
     public Map<String, Object> queryScheduleAvailability(String dateStr,
@@ -249,6 +255,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
             row.put("doctorId", doc != null ? doc.getId() : s.getDoctorId());
             row.put("doctorName", doc != null ? doc.getName() : null);
             row.put("doctorTitle", doc != null ? doc.getTitle() : null);
+            row.put("consultationFee", resolveDoctorFee(doc));
             row.put("maxPatients", maxP);
             row.put("reservedCount", resP);
             row.put("remainingSlots", rem);
@@ -350,6 +357,7 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
             item.put("doctorId", d.getId());
             item.put("name", d.getName());
             item.put("title", d.getTitle());
+            item.put("consultationFee", resolveDoctorFee(d));
             item.put("deptId", dept != null ? dept.getId() : d.getDeptId());
             item.put("deptName", dept != null ? dept.getName() : null);
             item.put("specialty", d.getSpecialty());
@@ -434,6 +442,11 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
             row.put("deptName", deptName);
             row.put("doctorName", doc != null ? doc.getName() : null);
             row.put("doctorTitle", doc != null ? doc.getTitle() : null);
+            row.put("fee", a.getFee() != null ? a.getFee().setScale(2, RoundingMode.HALF_UP) : null);
+            row.put("payMethod", a.getPayMethod());
+            row.put("payMethodLabel", PayMethod.formatLabel(a.getPayMethod()));
+            row.put("refundStatus", a.getRefundStatus() != null ? a.getRefundStatus() : RefundStatus.NONE.getCode());
+            row.put("refundTime", a.getRefundTime() != null ? a.getRefundTime().format(DT_FMT) : null);
             row.put("createTime", a.getCreateTime() != null ? a.getCreateTime().format(DT_FMT) : null);
             row.put("payTime", a.getPayTime() != null ? a.getPayTime().format(DT_FMT) : null);
             items.add(row);
@@ -583,6 +596,19 @@ public class AiToolQueryServiceImpl implements AiToolQueryService {
 
     private String safeStr(String s) {
         return s == null ? "" : s;
+    }
+
+    private BigDecimal resolveDoctorFee(Doctor doctor) {
+        if (doctor == null) {
+            return null;
+        }
+        if (doctor.getConsultationFee() != null && doctor.getConsultationFee().compareTo(BigDecimal.ZERO) >= 0) {
+            return doctor.getConsultationFee().setScale(2, RoundingMode.HALF_UP);
+        }
+        if (appointmentProperties != null) {
+            return appointmentProperties.resolveDefaultFeeByTitle(doctor.getTitle());
+        }
+        return new BigDecimal("15.00");
     }
 
     private String truncateText(String text, int maxLen) {

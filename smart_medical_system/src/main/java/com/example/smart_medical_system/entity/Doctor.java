@@ -3,6 +3,7 @@ package com.example.smart_medical_system.entity;
 import com.baomidou.mybatisplus.annotation.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Data
@@ -17,6 +18,7 @@ public class Doctor {
     private String name;
     private Integer gender;
     private String title;
+    private BigDecimal consultationFee;
     private String specialty;
     private String intro;
     private String avatar;

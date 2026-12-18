@@ -109,7 +109,7 @@ async def query_schedule_availability(
     doctor_name: str | None = None,
     period: str | None = None,
 ) -> str:
-    """查询本院实时排班与预约余号。
+    """查询本院实时排班与预约余号（指定科室/医生明细时同时返回医生挂号费 consultationFee）。
 
     参数说明：
     - date: 查询日期或起始日期，格式 YYYY-MM-DD（不传默认今天）。
@@ -148,9 +148,9 @@ async def search_doctors(
     keyword: str | None = None,
     limit: int = 8,
 ) -> str:
-    """查询本院在诊医生的专长、职称、简介及未来 7 天可约号源概况。
+    """查询本院在诊医生的专长、职称、挂号费（consultationFee）、简介及未来 7 天可约号源概况。
 
-    适用场景：患者询问擅长某种疾病/症状的医生、某科室有哪些专家、某位医生的专长或近期可预约时间。
+    适用场景：患者询问擅长某种疾病/症状的医生、某科室有哪些专家、医生挂号费多少钱、某位医生的专长或近期可预约时间。
     参数说明：
     - dept_name: 可选科室名称（如「消化内科」「神经内科」）。
     - keyword: 可选关键词，可填疾病/症状（如「胃食管反流」「失眠」「腰椎间盘突出」）、职称（如「主任医师」）或医生姓名。
@@ -185,7 +185,7 @@ async def get_my_appointments(
     limit: int = 10,
     target_patient_name: str | None = None,
 ) -> str:
-    """查询当前登录患者本人的预约挂号记录（系统已自动绑定当前登录患者身份，无需询问患者 ID 或手机号）。
+    """查询当前登录患者本人的预约挂号记录，包含挂号费（fee）、支付方式（payMethodLabel）及退款状态（refundStatus）（系统已自动绑定当前登录患者身份，无需询问患者 ID 或手机号）。
 
     参数说明：
     - status: 可选状态过滤，如 UNPAID（待支付）、PAID（已支付待就诊）、IN_PROGRESS（就诊中）、COMPLETED（已完成）、CANCELLED（已取消），支持逗号分隔多个状态。

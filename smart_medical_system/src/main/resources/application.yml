@@ -83,6 +83,11 @@ appointment:
   stock-reconcile-interval-ms: 300000  # Redis 号源定时对账校准间隔（毫秒），默认 5 分钟
   stock-init-lock-ttl-seconds: 5    # 排班号源懒加载回源互斥锁过期时间（秒），默认 5 秒
   stock-ttl-hours: 24               # Redis 号源默认保底过期时间（小时），默认 24 小时
+  default-fee:
+    attending: 15.00                # 主治医师默认挂号费（元）
+    associate-chief: 30.00          # 副主任医师默认挂号费（元）
+    chief: 50.00                    # 主任医师默认挂号费（元）
+    fallback: 15.00                 # 其他/未指定职称兜底挂号费（元）
 
 # 短信验证码防爆破与限流配置
 sms:

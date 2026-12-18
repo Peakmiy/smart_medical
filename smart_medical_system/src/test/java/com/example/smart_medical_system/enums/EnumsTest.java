@@ -68,4 +68,21 @@ class EnumsTest {
         assertEquals(Optional.of(SenderType.PATIENT), SenderType.fromCode("patient"));
         assertEquals(Optional.empty(), SenderType.fromCode("ADMIN"));
     }
+
+    @Test
+    void payMethodAndRefundStatus_helpersShouldWork() {
+        assertEquals(Optional.of(PayMethod.WECHAT), PayMethod.fromCode("wechat"));
+        assertEquals(Optional.of(PayMethod.MEDICAL_INSURANCE), PayMethod.fromCode("MEDICAL_INSURANCE"));
+        assertEquals(Optional.empty(), PayMethod.fromCode("CASH"));
+        assertTrue(PayMethod.isSelectableForPay(PayMethod.WECHAT));
+        assertTrue(PayMethod.isSelectableForPay(PayMethod.ALIPAY));
+        assertTrue(PayMethod.isSelectableForPay(PayMethod.MEDICAL_INSURANCE));
+        assertFalse(PayMethod.isSelectableForPay(PayMethod.FREE));
+        assertEquals("微信支付", PayMethod.formatLabel("WECHAT"));
+        assertEquals("免费义诊", PayMethod.formatLabel("FREE"));
+
+        assertTrue(RefundStatus.REFUNDED.matches("refunded"));
+        assertEquals(Optional.of(RefundStatus.NONE), RefundStatus.fromCode("NONE"));
+        assertEquals(Optional.empty(), RefundStatus.fromCode("UNKNOWN"));
+    }
 }

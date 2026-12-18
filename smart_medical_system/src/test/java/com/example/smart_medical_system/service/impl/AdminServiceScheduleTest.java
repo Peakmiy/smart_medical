@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AppointmentProperties;
+import com.example.smart_medical_system.dto.AdminDoctorRequest;
 import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
@@ -30,9 +32,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
@@ -67,6 +71,8 @@ class AdminServiceScheduleTest {
     private ScheduleCacheService scheduleCacheService;
     @Mock
     private AppointmentStockService appointmentStockService;
+    @Spy
+    private AppointmentProperties appointmentProperties = new AppointmentProperties();
 
     @InjectMocks
     private AdminServiceImpl adminService;
@@ -257,5 +263,32 @@ class AdminServiceScheduleTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> adminService.updateSchedule(50L, req));
         assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
         verify(scheduleMapper, never()).updateById(any(Schedule.class));
+    }
+
+    @Test
+    void addDoctor_appliesDefaultFeeByTitleAndAllowsCustomOverride() {
+        when(passwordEncoder.encode("doctor123")).thenReturn("hashed");
+        when(doctorMapper.insert(any(Doctor.class))).thenReturn(1);
+
+        AdminDoctorRequest defaultReq = new AdminDoctorRequest();
+        defaultReq.setDeptId(1L);
+        defaultReq.setUsername("chief_doc");
+        defaultReq.setPassword("doctor123");
+        defaultReq.setName("张主任");
+        defaultReq.setTitle("主任医师");
+
+        Doctor chief = adminService.addDoctor(defaultReq);
+        assertEquals(new BigDecimal("50.00"), chief.getConsultationFee());
+
+        AdminDoctorRequest customReq = new AdminDoctorRequest();
+        customReq.setDeptId(1L);
+        customReq.setUsername("free_doc");
+        customReq.setPassword("doctor123");
+        customReq.setName("义诊医生");
+        customReq.setTitle("副主任医师");
+        customReq.setConsultationFee(BigDecimal.ZERO);
+
+        Doctor free = adminService.addDoctor(customReq);
+        assertEquals(new BigDecimal("0.00"), free.getConsultationFee());
     }
 }

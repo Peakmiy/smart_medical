@@ -1,7 +1,9 @@
 package com.example.smart_medical_system.dto;
 
 import com.example.smart_medical_system.entity.Appointment;
+import com.example.smart_medical_system.enums.PayMethod;
 import lombok.Data;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -17,6 +19,12 @@ public class AppointmentVO {
     private LocalDate appointmentDate;
     private String period;
     private String status;
+    private BigDecimal fee;
+    private String payMethod;
+    private String payMethodLabel;
+    private String payTradeNo;
+    private String refundStatus;
+    private LocalDateTime refundTime;
     private LocalDateTime createTime;
     private LocalDateTime payTime;
     private LocalDateTime payExpireTime;
@@ -44,6 +52,12 @@ public class AppointmentVO {
         vo.setAppointmentDate(a.getAppointmentDate());
         vo.setPeriod(a.getPeriod());
         vo.setStatus(a.getStatus());
+        vo.setFee(a.getFee());
+        vo.setPayMethod(a.getPayMethod());
+        vo.setPayMethodLabel(PayMethod.formatLabel(a.getPayMethod()));
+        vo.setPayTradeNo(a.getPayTradeNo());
+        vo.setRefundStatus(a.getRefundStatus());
+        vo.setRefundTime(a.getRefundTime());
         vo.setCreateTime(a.getCreateTime());
         vo.setPayTime(a.getPayTime());
         vo.setPayExpireTime(payExpireTime);

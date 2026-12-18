@@ -22,6 +22,9 @@
                 <h1 class="hero-name">{{ doctor.name }}</h1>
                 <span v-if="doctor.title" class="sm-badge sm-badge-primary">{{ doctor.title }}</span>
                 <span class="dept-pill">{{ departmentName }}</span>
+                <span class="hero-fee-pill" :class="{ free: isFreeFee(doctorFee) }">
+                  {{ isFreeFee(doctorFee) ? '免费义诊' : `挂号费 ${formatMoney(doctorFee)}` }}
+                </span>
               </div>
               <p class="hero-sub">
                 支持查看未来 4 个月出诊安排，点击日历日期选择上午或下午时段预约挂号
@@ -470,13 +473,24 @@
             余 {{ getRemainingSlots(selectedSchedule) }} / {{ selectedSchedule.maxPatients }}
           </span>
         </div>
+        <div class="confirm-row">
+          <span class="c-label">挂号费用</span>
+          <span class="c-value" :class="isFreeFee(doctorFee) ? 'fee-free-text' : 'fee-amount-text'">
+            {{ isFreeFee(doctorFee) ? '免费义诊（¥0.00）' : formatMoney(doctorFee) }}
+          </span>
+        </div>
         <div class="confirm-note">
           <el-icon><Clock /></el-icon>
-          <span>提交后将为您锁定号源，请在 <strong>{{ unpaidTimeoutMinutes }} 分钟</strong> 内完成支付，超时将自动取消并释放号源。</span>
+          <span v-if="isFreeFee(doctorFee)">
+            当前为免费义诊号，确认后将直接预约成功并等待医生接诊，无需额外支付。
+          </span>
+          <span v-else>
+            提交后将为您锁定号源，请在 <strong>{{ unpaidTimeoutMinutes }} 分钟</strong> 内完成支付，超时将自动取消并释放号源。
+          </span>
         </div>
       </div>
 
-      <!-- Step 2: 预约成功，引导立即支付 -->
+      <!-- Step 2: 预约成功，引导立即支付（模拟收银台） -->
       <div v-else-if="dialogStep === 'created' && activeAppointment && doctor" class="step-result">
         <div class="result-hero is-created">
           <div class="result-icon">
@@ -484,6 +498,7 @@
           </div>
           <h4>{{ isPayingExisting ? '待支付预约单' : '预约成功，号源已锁定' }}</h4>
           <p>预约单号 #{{ activeAppointment.id }} · 请在 {{ unpaidTimeoutMinutes }} 分钟内完成在线支付</p>
+          <div class="cashier-amount">{{ formatMoney(activeAppointment.fee ?? doctorFee) }}</div>
         </div>
 
         <div class="result-mini-summary">
@@ -500,6 +515,27 @@
             </strong>
           </div>
         </div>
+
+        <div class="pay-method-box">
+          <div class="pay-method-title">选择支付方式（模拟结算）</div>
+          <div class="pay-method-list">
+            <button
+              v-for="opt in PAY_METHOD_OPTIONS"
+              :key="opt.code"
+              type="button"
+              class="pay-method-item"
+              :class="{ active: selectedPayMethod === opt.code }"
+              @click="selectedPayMethod = opt.code"
+            >
+              <span class="pm-badge" :style="{ background: opt.accent }">{{ opt.badge }}</span>
+              <div class="pm-meta">
+                <div class="pm-name">{{ opt.label }}</div>
+                <div class="pm-desc">{{ opt.desc }}</div>
+              </div>
+              <span class="pm-radio" :class="{ checked: selectedPayMethod === opt.code }" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Step 3: 支付成功 -->
@@ -508,8 +544,11 @@
           <div class="result-icon">
             <el-icon :size="28"><SuccessFilled /></el-icon>
           </div>
-          <h4>支付成功，等待医生接诊</h4>
-          <p>预约单号 #{{ activeAppointment.id }} 已完成支付，医生确认接诊后将实时通知您</p>
+          <h4>{{ isFreeFee(activeAppointment.fee ?? doctorFee) ? '预约成功，等待医生接诊' : '支付成功，等待医生接诊' }}</h4>
+          <p>
+            预约单号 #{{ activeAppointment.id }}
+            {{ isFreeFee(activeAppointment.fee ?? doctorFee) ? '（免费义诊已确认）' : '已完成支付' }}，医生确认接诊后将实时通知您
+          </p>
         </div>
 
         <div class="result-mini-summary">
@@ -525,6 +564,18 @@
               {{ formatPeriodLabel(activeAppointment.period) }}
             </strong>
           </div>
+          <div>
+            <span>挂号费用</span>
+            <strong>{{ formatMoney(activeAppointment.fee ?? doctorFee) }}</strong>
+          </div>
+          <div v-if="activeAppointment.payMethod">
+            <span>支付方式</span>
+            <strong>{{ formatPayMethodLabel(activeAppointment.payMethod, activeAppointment.payMethodLabel) }}</strong>
+          </div>
+          <div v-if="activeAppointment.payTradeNo">
+            <span>交易流水号</span>
+            <strong class="trade-no-mono">{{ activeAppointment.payTradeNo }}</strong>
+          </div>
         </div>
       </div>
 
@@ -532,14 +583,14 @@
         <template v-if="dialogStep === 'confirm'">
           <el-button @click="dialogVisible = false">取消</el-button>
           <el-button type="primary" :loading="submitting" @click="submitAppointment">
-            确认预约
+            {{ isFreeFee(doctorFee) ? '确认预约（免费）' : '确认预约' }}
           </el-button>
         </template>
 
         <template v-else-if="dialogStep === 'created'">
           <el-button @click="goMyAppointments">前往我的预约</el-button>
           <el-button type="primary" :loading="paying" @click="payNow">
-            立即支付
+            确认支付 {{ formatMoney(activeAppointment?.fee ?? doctorFee) }}
           </el-button>
         </template>
 
@@ -571,6 +622,14 @@ import {
 import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
 import UserAvatar from '@/components/UserAvatar.vue'
+import {
+  PAY_METHOD_OPTIONS,
+  type SelectablePayMethod,
+  resolveDoctorFee,
+  isFreeFee,
+  formatMoney,
+  formatPayMethodLabel
+} from '@/utils/payment'
 import {
   WEEKDAY_HEADERS,
   type DoctorScheduleItem,
@@ -632,10 +691,12 @@ const activeAppointment = ref<PatientAppointmentSummary | null>(null)
 const submitting = ref(false)
 const paying = ref(false)
 const unpaidTimeoutMinutes = ref(15)
+const selectedPayMethod = ref<SelectablePayMethod>('WECHAT')
 
 let activeLoadToken = 0
 
 const currentDoctorId = computed(() => Number(route.params.id))
+const doctorFee = computed(() => resolveDoctorFee(doctor.value))
 
 const activeMonthIndex = computed(() => monthOptions.indexOf(activeMonth.value))
 const canPrevMonth = computed(() => activeMonthIndex.value > 0)
@@ -939,6 +1000,7 @@ function openConfirm(slot: DoctorScheduleItem) {
   selectedSchedule.value = slot
   activeAppointment.value = null
   isPayingExisting.value = false
+  selectedPayMethod.value = 'WECHAT'
   dialogStep.value = 'confirm'
   dialogVisible.value = true
 }
@@ -947,6 +1009,7 @@ function openPayForExisting(slot: DoctorScheduleItem, appt: PatientAppointmentSu
   selectedSchedule.value = slot
   activeAppointment.value = appt
   isPayingExisting.value = true
+  selectedPayMethod.value = 'WECHAT'
   dialogStep.value = 'created'
   dialogVisible.value = true
 }
@@ -978,12 +1041,23 @@ async function submitAppointment() {
       appointmentDate: created.appointmentDate || selectedSchedule.value.scheduleDate,
       period: created.period || selectedSchedule.value.period,
       status: created.status || 'UNPAID',
+      fee: created.fee ?? doctorFee.value,
+      payMethod: created.payMethod,
+      payTradeNo: created.payTradeNo,
+      refundStatus: created.refundStatus,
       createTime: created.createTime,
+      payTime: created.payTime,
       payExpireTime: created.payExpireTime
     }
     isPayingExisting.value = false
-    dialogStep.value = 'created'
-    ElMessage.success(`预约成功，请在 ${unpaidTimeoutMinutes.value} 分钟内完成支付`)
+    if (activeAppointment.value.status === 'PAID') {
+      dialogStep.value = 'paid'
+      ElMessage.success('预约成功（免费义诊），请等待医生接诊')
+    } else {
+      selectedPayMethod.value = 'WECHAT'
+      dialogStep.value = 'created'
+      ElMessage.success(`预约成功，请在 ${unpaidTimeoutMinutes.value} 分钟内完成支付`)
+    }
     await refreshCurrentViewAfterMutation(selectedSchedule.value.scheduleDate)
   } catch (e: any) {
     showApiError(e, '预约失败')
@@ -997,10 +1071,17 @@ async function payNow() {
   if (!activeAppointment.value?.id) return
   paying.value = true
   try {
-    await patientApi.payAppointment(activeAppointment.value.id)
+    const res = await patientApi.payAppointment(activeAppointment.value.id, {
+      payMethod: selectedPayMethod.value
+    })
+    const paidData = res.data || {}
     activeAppointment.value = {
       ...activeAppointment.value,
-      status: 'PAID'
+      status: paidData.status || 'PAID',
+      fee: paidData.fee ?? activeAppointment.value.fee,
+      payMethod: paidData.payMethod || selectedPayMethod.value,
+      payTradeNo: paidData.payTradeNo,
+      payTime: paidData.payTime
     }
     dialogStep.value = 'paid'
     ElMessage.success('支付成功，请等待医生接诊')
@@ -2108,5 +2189,137 @@ onMounted(initPage)
   .slot-actions {
     flex-wrap: wrap;
   }
+}
+
+.hero-fee-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.hero-fee-pill.free {
+  color: #047857;
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.fee-amount-text {
+  color: #d97706 !important;
+  font-size: 16px !important;
+  font-weight: 800 !important;
+}
+
+.fee-free-text {
+  color: #047857 !important;
+  font-weight: 700 !important;
+}
+
+.cashier-amount {
+  margin-top: 10px;
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--sm-primary);
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.pay-method-box {
+  margin-top: 14px;
+}
+
+.pay-method-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sm-text);
+  margin-bottom: 8px;
+}
+
+.pay-method-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pay-method-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--sm-border);
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.16s ease;
+}
+
+.pay-method-item:hover {
+  border-color: var(--sm-primary-light);
+}
+
+.pay-method-item.active {
+  border-color: var(--sm-primary);
+  background: #f0fdfa;
+}
+
+.pm-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pm-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.pm-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sm-text);
+}
+
+.pm-desc {
+  font-size: 11.5px;
+  color: var(--sm-text-muted);
+}
+
+.pm-radio {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid #cbd5e1;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.pm-radio.checked {
+  border-color: var(--sm-primary);
+}
+
+.pm-radio.checked::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--sm-primary);
+}
+
+.trade-no-mono {
+  font-family: var(--sm-font-mono, monospace);
+  font-size: 12px;
 }
 </style>

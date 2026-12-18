@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.config.InternalAiAuthInterceptor;
 import com.example.smart_medical_system.config.LlmConfig;
 import com.example.smart_medical_system.entity.Appointment;
@@ -23,10 +24,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -50,6 +53,8 @@ class AiToolQueryServiceImplTest {
     private AppointmentMapper appointmentMapper;
     @Mock
     private PatientMapper patientMapper;
+    @Spy
+    private AppointmentProperties appointmentProperties = new AppointmentProperties();
 
     @InjectMocks
     private AiToolQueryServiceImpl service;
@@ -141,6 +146,7 @@ class AiToolQueryServiceImplTest {
         assertEquals(1, doctors.size());
         Map<String, Object> row = doctors.get(0);
         assertEquals("李明", row.get("name"));
+        assertEquals(new BigDecimal("50.00"), row.get("consultationFee"));
         assertEquals(12, row.get("upcoming7DaysAvailableSlots"));
         assertNotNull(row.get("nextAvailable"));
         assertFalse(row.containsKey("password"));
@@ -162,6 +168,9 @@ class AiToolQueryServiceImplTest {
             a.setAppointmentDate(LocalDate.of(2026, 12, 12));
             a.setPeriod("AM");
             a.setStatus("PAID");
+            a.setFee(new BigDecimal("50.00"));
+            a.setPayMethod("WECHAT");
+            a.setRefundStatus("NONE");
             a.setCreateTime(LocalDateTime.of(2026, 12, 11, 10, 0));
             appts.add(a);
         }
@@ -186,6 +195,9 @@ class AiToolQueryServiceImplTest {
         List<Map<String, Object>> rows = (List<Map<String, Object>>) res.get("appointments");
         assertEquals(15, rows.size());
         assertEquals("已支付（待就诊）", rows.get(0).get("statusLabel"));
+        assertEquals(new BigDecimal("50.00"), rows.get(0).get("fee"));
+        assertEquals("微信支付", rows.get(0).get("payMethodLabel"));
+        assertEquals("NONE", rows.get(0).get("refundStatus"));
         assertFalse(rows.get(0).containsKey("password"));
         assertFalse(rows.get(0).containsKey("idCard"));
         assertFalse(rows.get(0).containsKey("phone"));

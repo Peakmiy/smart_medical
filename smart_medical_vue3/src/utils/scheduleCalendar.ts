@@ -15,6 +15,12 @@ export interface PatientAppointmentSummary {
   appointmentDate: string
   period: string
   status: string
+  fee?: number
+  payMethod?: string
+  payMethodLabel?: string
+  payTradeNo?: string
+  refundStatus?: string
+  refundTime?: string
   createTime?: string
   payTime?: string
   payExpireTime?: string

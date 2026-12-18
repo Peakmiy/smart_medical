@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.AvatarUrlValidator;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.AdminDepartmentRequest;
 import com.example.smart_medical_system.dto.AdminDoctorRequest;
@@ -42,6 +43,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -67,6 +70,7 @@ public class AdminServiceImpl implements AdminService {
     private final DepartmentCacheService departmentCacheService;
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentStockService appointmentStockService;
+    private final AppointmentProperties appointmentProperties;
 
     private void evictDepartmentCache() {
         departmentCacheService.evict();
@@ -149,6 +153,7 @@ public class AdminServiceImpl implements AdminService {
         doctor.setName(req.getName().trim());
         doctor.setGender(req.getGender() == null ? GenderEnum.UNKNOWN.getCode() : req.getGender());
         doctor.setTitle(req.getTitle() == null ? null : req.getTitle().trim());
+        doctor.setConsultationFee(resolveAdminDoctorFee(req.getConsultationFee(), doctor.getTitle()));
         doctor.setSpecialty(req.getSpecialty() == null ? null : req.getSpecialty().trim());
         doctor.setIntro(req.getIntro() == null ? null : req.getIntro().trim());
         String normalizedAvatar = AvatarUrlValidator.normalizeAndValidate(req.getAvatar());
@@ -175,6 +180,11 @@ public class AdminServiceImpl implements AdminService {
         doctor.setName(req.getName().trim());
         doctor.setGender(req.getGender());
         doctor.setTitle(req.getTitle() == null ? null : req.getTitle().trim());
+        if (req.getConsultationFee() != null) {
+            doctor.setConsultationFee(normalizeDoctorFee(req.getConsultationFee()));
+        } else if (existing.getConsultationFee() == null) {
+            doctor.setConsultationFee(appointmentProperties.resolveDefaultFeeByTitle(doctor.getTitle()));
+        }
         doctor.setSpecialty(req.getSpecialty() == null ? null : req.getSpecialty().trim());
         doctor.setIntro(req.getIntro() == null ? null : req.getIntro().trim());
         String normalizedAvatar = AvatarUrlValidator.normalizeAndValidate(req.getAvatar());
@@ -527,10 +537,26 @@ public class AdminServiceImpl implements AdminService {
     @Override
     public Map<String, Object> getAppointmentStats() {
         Long total = appointmentMapper.selectCount(null);
-        // 已支付：pay_time 不为空（包含 PAID / IN_PROGRESS / COMPLETED 等已支付过的状态）
+        // 已支付（有效）：pay_time 不为空且未被取消退款
         Long paid = appointmentMapper.selectCount(
-                new LambdaQueryWrapper<Appointment>().isNotNull(Appointment::getPayTime));
+                new LambdaQueryWrapper<Appointment>()
+                        .isNotNull(Appointment::getPayTime)
+                        .ne(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode()));
         return Map.of("total", total, "paid", paid);
+    }
+
+    private BigDecimal resolveAdminDoctorFee(BigDecimal requestedFee, String title) {
+        if (requestedFee != null) {
+            return normalizeDoctorFee(requestedFee);
+        }
+        return appointmentProperties.resolveDefaultFeeByTitle(title);
+    }
+
+    private BigDecimal normalizeDoctorFee(BigDecimal fee) {
+        if (fee.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "挂号费不能小于 0 元");
+        }
+        return fee.setScale(2, RoundingMode.HALF_UP);
     }
 
     @Override

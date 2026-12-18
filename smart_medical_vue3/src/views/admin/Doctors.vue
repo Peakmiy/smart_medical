@@ -29,7 +29,15 @@
                 <el-link type="primary" :underline="false" @click="showDetail(row)">{{row.name}}</el-link>
             </template>
         </el-table-column>
-        <el-table-column prop="title" label="职称"/>
+        <el-table-column prop="title" label="职称" width="120"/>
+        <el-table-column label="挂号费" width="115" align="center">
+            <template #default="{row}">
+                <el-tag v-if="isFreeFee(resolveDoctorFee(row, titleDefaultFees, fallbackFee))" type="success" effect="light" size="small">
+                    免费义诊
+                </el-tag>
+                <span v-else class="fee-text">{{ formatMoney(resolveDoctorFee(row, titleDefaultFees, fallbackFee)) }}</span>
+            </template>
+        </el-table-column>
         <el-table-column prop="specialty" label="擅长领域"/>
         <el-table-column label="科室" width="120">
             <template #default="{row}">
@@ -88,9 +96,27 @@
                 />
             </el-form-item>
             <el-form-item label="职称">
-                <el-select v-model="form.title" style="width:100%">
+                <el-select v-model="form.title" style="width:100%" @change="onTitleChange">
                     <el-option v-for="t in DOCTOR_TITLES" :key="t.value" :label="t.label" :value="t.value"/>
                 </el-select>
+            </el-form-item>
+            <el-form-item label="挂号费">
+                <div class="fee-input-wrap">
+                    <el-input-number
+                        v-model="form.consultationFee"
+                        :min="0"
+                        :max="99999.99"
+                        :precision="2"
+                        :step="5"
+                        controls-position="right"
+                        style="width:180px"
+                    />
+                    <span class="fee-unit">元</span>
+                    <el-button link type="primary" size="small" @click="applyDefaultFee">
+                        恢复职称默认价（{{ formatMoney(resolveTitleDefaultFee(form.title, titleDefaultFees, fallbackFee)) }}）
+                    </el-button>
+                </div>
+                <div class="fee-hint">切换职称时将自动带出对应默认价，可手动调整；设为 0.00 元即为免费义诊号</div>
             </el-form-item>
             <el-form-item label="科室">
                 <el-select v-model="form.deptId" placeholder="请选择科室" style="width:100%">
@@ -134,6 +160,9 @@
             <el-descriptions :column="2" border>
                 <el-descriptions-item label="姓名">{{ detailDoctor.name }}</el-descriptions-item>
                 <el-descriptions-item label="职称">{{ detailDoctor.title }}</el-descriptions-item>
+                <el-descriptions-item label="挂号费">
+                    {{ formatFeeLabel(resolveDoctorFee(detailDoctor, titleDefaultFees, fallbackFee)) }}
+                </el-descriptions-item>
                 <el-descriptions-item label="科室">{{ departmentsMap[detailDoctor.deptId] || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="性别">{{ detailDoctor.gender===1?'男':'女' }}</el-descriptions-item>
                 <el-descriptions-item label="状态">
@@ -157,11 +186,22 @@ import {DOCTOR_TITLES, GENDER_OPTIONS} from "@/constants/doctor";
 import type {Doctor} from "@/types/doctor";
 import UserAvatar from "@/components/UserAvatar.vue";
 import AvatarUploader from "@/components/AvatarUploader.vue";
+import {
+    DEFAULT_FALLBACK_FEE,
+    DEFAULT_TITLE_FEES,
+    formatFeeLabel,
+    formatMoney,
+    isFreeFee,
+    resolveDoctorFee,
+    resolveTitleDefaultFee
+} from "@/utils/payment";
 
 const tableData=ref([]),
     showAdd=ref(false),
     editing=ref<number|null>(null),
-    form=ref({name:'',username:'',password:'',title:'主治医师',deptId:1,gender:1,specialty:'',avatar:''}),
+    titleDefaultFees=ref<Record<string, number>>({...DEFAULT_TITLE_FEES}),
+    fallbackFee=ref<number>(DEFAULT_FALLBACK_FEE),
+    form=ref({name:'',username:'',password:'',title:'主治医师',consultationFee:15,deptId:1,gender:1,specialty:'',avatar:''}),
     departments=ref<{ id: number; name: string }[]>([]),
     keyword=ref(''),
     searchDeptId=ref<number|null>(null),
@@ -198,9 +238,48 @@ function search(){
     load();
 }
 
+async function loadAppointmentConfig(){
+    try {
+        const r = await adminApi.getAppointmentConfig();
+        if (r.data?.titleDefaultFees && typeof r.data.titleDefaultFees === 'object') {
+            const next: Record<string, number> = { ...DEFAULT_TITLE_FEES };
+            Object.entries(r.data.titleDefaultFees).forEach(([k, v]) => {
+                const n = Number(v);
+                if (Number.isFinite(n) && n >= 0) next[k] = Number(n.toFixed(2));
+            });
+            titleDefaultFees.value = next;
+        }
+        const fb = Number(r.data?.fallbackFee);
+        if (Number.isFinite(fb) && fb >= 0) {
+            fallbackFee.value = Number(fb.toFixed(2));
+        }
+    } catch {
+        // 保留默认三档配置
+    }
+}
+
+function onTitleChange(newTitle: string){
+    form.value.consultationFee = resolveTitleDefaultFee(newTitle, titleDefaultFees.value, fallbackFee.value);
+}
+
+function applyDefaultFee(){
+    form.value.consultationFee = resolveTitleDefaultFee(form.value.title, titleDefaultFees.value, fallbackFee.value);
+}
+
 function openAdd(){
     editing.value=null;
-    form.value={name:'',username:'',password:'',title:'主治医师',deptId:1,gender:1,specialty:'',avatar:''};
+    const defaultTitle = '主治医师';
+    form.value={
+        name:'',
+        username:'',
+        password:'',
+        title:defaultTitle,
+        consultationFee:resolveTitleDefaultFee(defaultTitle, titleDefaultFees.value, fallbackFee.value),
+        deptId:1,
+        gender:1,
+        specialty:'',
+        avatar:''
+    };
     showAdd.value=true
 }
 
@@ -211,6 +290,7 @@ function edit(row:Doctor){
         username:row.username,
         password:'',
         title:row.title,
+        consultationFee:resolveDoctorFee(row, titleDefaultFees.value, fallbackFee.value),
         deptId:row.deptId,
         gender:row.gender,
         specialty:row.specialty,
@@ -277,6 +357,7 @@ function showDetail(row:Doctor){
     detailVisible.value=true;
 }
 onMounted(()=>{
+    loadAppointmentConfig();
     load();
     loadDepartments()
 })
@@ -312,6 +393,27 @@ h2 {
 .detail-sub {
   margin-top: 4px;
   font-size: 13px;
+  color: var(--sm-text-muted);
+}
+.fee-text {
+  font-weight: 700;
+  color: #b45309;
+  font-family: var(--sm-font-mono, monospace);
+}
+.fee-input-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fee-unit {
+  font-size: 13px;
+  color: var(--sm-text-secondary);
+}
+.fee-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--sm-text-muted);
 }
 </style>
