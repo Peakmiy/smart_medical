@@ -1,5 +1,8 @@
 package com.example.smart_medical_system.websocket;
 
+import com.example.smart_medical_system.common.BusinessException;
+import com.example.smart_medical_system.common.ConsultationImageUrlValidator;
+import com.example.smart_medical_system.config.UploadProperties;
 import com.example.smart_medical_system.entity.ChatMessage;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Doctor;
@@ -10,6 +13,8 @@ import com.example.smart_medical_system.mapper.ChatMessageMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +40,7 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
     private final PatientMapper patientMapper;
     private final DoctorMapper doctorMapper;
     private final ObjectMapper objectMapper;
+    private final UploadProperties uploadProperties;
     private static final Map<String, Map<String, WebSocketSession>> rooms = new ConcurrentHashMap<>();
 
     @Override
@@ -92,17 +98,71 @@ public class ConsultationWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        ParsedWsPayload parsed = parseIncomingPayload(payload);
+        String urlPrefix = uploadProperties != null ? uploadProperties.getNormalizedUrlPrefix() : null;
+        String normalizedImageUrl;
+        try {
+            normalizedImageUrl = ConsultationImageUrlValidator.normalizeAndValidate(parsed.imageUrl(), urlPrefix);
+        } catch (BusinessException ex) {
+            log.warn("Reject ws message with invalid imageUrl | consultationId={} | err={}", cid, ex.getMessage());
+            sendMessageRejectedToSession(safeSender != null ? safeSender : session, cid, ex.getMessage());
+            return;
+        }
+        String normalizedContent = (parsed.content() == null || parsed.content().isBlank())
+                ? null : parsed.content().trim();
+        if (normalizedContent == null && normalizedImageUrl == null) {
+            log.warn("Reject empty ws message | consultationId={}", cid);
+            sendMessageRejectedToSession(safeSender != null ? safeSender : session, cid, "消息内容和图片不能同时为空");
+            return;
+        }
+
         ChatMessage msg = new ChatMessage();
         msg.setConsultationId(cid);
         msg.setSenderType(senderType);
         msg.setSenderId(userId);
-        msg.setContent(payload.trim());
+        msg.setContent(normalizedContent);
+        msg.setImageUrl(normalizedImageUrl);
         msg.setSendTime(LocalDateTime.now());
         chatMessageMapper.insert(msg);
         msg.setSenderName(resolveSenderName(senderType, userId));
 
         broadcastMessage(msg);
     }
+
+    private ParsedWsPayload parseIncomingPayload(String rawPayload) {
+        String trimmed = rawPayload.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            try {
+                JsonNode node = objectMapper.readTree(trimmed);
+                if (node != null && node.isObject()) {
+                    String content = node.has("content") && !node.get("content").isNull()
+                            ? node.get("content").asText(null) : null;
+                    String imageUrl = node.has("imageUrl") && !node.get("imageUrl").isNull()
+                            ? node.get("imageUrl").asText(null) : null;
+                    return new ParsedWsPayload(content, imageUrl);
+                }
+            } catch (JsonProcessingException ignored) {
+                // 非合法 JSON，按纯文本向下兼容
+            }
+        }
+        return new ParsedWsPayload(trimmed, null);
+    }
+
+    private void sendMessageRejectedToSession(WebSocketSession session, Long consultationId, String reason) {
+        Map<String, Object> payload = Map.of(
+                "type", "SYSTEM",
+                "event", "MESSAGE_REJECTED",
+                "consultationId", consultationId,
+                "message", reason != null ? reason : "消息格式不正确"
+        );
+        try {
+            sendSafely(session, new TextMessage(objectMapper.writeValueAsString(payload)));
+        } catch (IOException e) {
+            log.error("Serialize ws rejected event failed | consultationId={}", consultationId, e);
+        }
+    }
+
+    private record ParsedWsPayload(String content, String imageUrl) {}
 
     private String resolveSenderName(String senderType, Long userId) {
         if (userId == null) return null;

@@ -30,7 +30,8 @@ public class ConsultationController {
     public Result<?> sendMessage(@PathVariable Long id,
                                   @RequestBody ChatMessageRequest req) {
         return Result.ok(consultationService.sendMessage(
-                id, AuthContext.getCurrentUserId(), AuthContext.getCurrentRole(), req.getContent()));
+                id, AuthContext.getCurrentUserId(), AuthContext.getCurrentRole(),
+                req.getContent(), req.getImageUrl()));
     }
 
     @GetMapping("/api/consultations/by-appointment/{appointmentId}")

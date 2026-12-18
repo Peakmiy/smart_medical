@@ -23,4 +23,10 @@ public class FileController {
         String url = fileStorageService.storeAvatar(file);
         return Result.ok(Map.of("url", url));
     }
+
+    @PostMapping("/consultation-image")
+    public Result<?> uploadConsultationImage(@RequestParam("file") MultipartFile file) {
+        String url = fileStorageService.storeConsultationImage(file);
+        return Result.ok(Map.of("url", url));
+    }
 }

@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.entity.Appointment;
+import com.example.smart_medical_system.entity.ChatMessage;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
@@ -204,5 +205,69 @@ class ConsultationServiceImplTest {
         assertEquals("用户138****8000", res.getRecords().get(0).getPatientName());
         assertNull(res.getRecords().get(0).getPatientGender());
         assertNull(res.getRecords().get(0).getPatientAge());
+    }
+
+    @Test
+    void sendMessage_allowsPureImageMessageAndBroadcasts() {
+        Consultation c = new Consultation();
+        c.setId(50L);
+        c.setPatientId(3L);
+        c.setDoctorId(7L);
+        c.setStatus("IN_PROGRESS");
+
+        Patient p = new Patient();
+        p.setId(3L);
+        p.setName("张小明");
+
+        when(consultationMapper.selectById(50L)).thenReturn(c);
+        when(patientMapper.selectById(3L)).thenReturn(p);
+
+        ChatMessage msg = consultationService.sendMessage(
+                50L, 3L, "PATIENT", "   ", "/uploads/consultations/202612/report.png");
+
+        assertNull(msg.getContent());
+        assertEquals("/uploads/consultations/202612/report.png", msg.getImageUrl());
+        assertEquals("张小明", msg.getSenderName());
+        verify(chatMessageMapper).insert(msg);
+        verify(wsHandler).broadcastMessage(msg);
+    }
+
+    @Test
+    void sendMessage_allowsTextAndImageTogether() {
+        Consultation c = new Consultation();
+        c.setId(51L);
+        c.setPatientId(3L);
+        c.setDoctorId(7L);
+        c.setStatus("IN_PROGRESS");
+
+        when(consultationMapper.selectById(51L)).thenReturn(c);
+
+        ChatMessage msg = consultationService.sendMessage(
+                51L, 7L, "DOCTOR", " 请看示意图 ", "/uploads/consultations/202612/guide.jpg");
+
+        assertEquals("请看示意图", msg.getContent());
+        assertEquals("/uploads/consultations/202612/guide.jpg", msg.getImageUrl());
+        verify(chatMessageMapper).insert(msg);
+        verify(wsHandler).broadcastMessage(msg);
+    }
+
+    @Test
+    void sendMessage_rejectsWhenBothContentAndImageBlank() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> consultationService.sendMessage(50L, 3L, "PATIENT", "  ", " "));
+
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        verify(chatMessageMapper, never()).insert(any(ChatMessage.class));
+        verify(wsHandler, never()).broadcastMessage(any());
+    }
+
+    @Test
+    void sendMessage_rejectsExternalImageUrl() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> consultationService.sendMessage(50L, 3L, "PATIENT", "看图", "https://evil.example/x.png"));
+
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        verify(chatMessageMapper, never()).insert(any(ChatMessage.class));
+        verify(wsHandler, never()).broadcastMessage(any());
     }
 }

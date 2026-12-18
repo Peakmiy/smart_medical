@@ -47,7 +47,7 @@
         <div class="consult-tips">
           <div class="tips-title">沟通提示</div>
           <ul>
-            <li>请尽量清晰说明主要症状、发病时间与用药情况。</li>
+            <li>请尽量清晰说明主要症状、发病时间与用药情况，支持发送检查报告或患处图片。</li>
             <li>问诊结束后，医生出具的病历与处方将自动保存至「就诊记录」。</li>
           </ul>
         </div>
@@ -122,7 +122,31 @@
               />
               <div class="msg-content">
                 <div class="msg-sender">{{ m.senderType === 'PATIENT' ? '我' : (appointment?.doctorName || '医生') }}</div>
-                <div class="msg-bubble">{{ m.content }}</div>
+                <div
+                  class="msg-bubble"
+                  :class="{ 'is-image-only': m.imageUrl && !m.content }"
+                >
+                  <div v-if="m.imageUrl" class="msg-image-wrap">
+                    <el-image
+                      :src="resolveAssetUrl(m.imageUrl)"
+                      :preview-src-list="chatImageUrls"
+                      :initial-index="getImagePreviewIndex(m.imageUrl)"
+                      fit="cover"
+                      preview-teleported
+                      lazy
+                      class="msg-image"
+                      @load="onImageLoad"
+                    >
+                      <template #error>
+                        <div class="msg-image-error">
+                          <el-icon :size="20"><Picture /></el-icon>
+                          <span>图片加载失败</span>
+                        </div>
+                      </template>
+                    </el-image>
+                  </div>
+                  <div v-if="m.content" class="msg-text">{{ m.content }}</div>
+                </div>
               </div>
             </div>
           </template>
@@ -130,25 +154,64 @@
       </div>
 
       <footer class="composer-bar" v-if="!isCompleted && !initError">
-        <div class="composer-inner">
-          <el-input
-            v-model="inputText"
-            type="textarea"
-            :autosize="{ minRows: 1, maxRows: 4 }"
-            resize="none"
-            placeholder="请输入您想向医生咨询的内容（Enter 发送，Shift + Enter 换行）..."
-            @keydown.enter.exact.prevent="send"
-          />
-          <el-button
-            type="primary"
-            class="send-btn"
-            :loading="sending"
-            :disabled="!consultationId || !inputText.trim()"
-            @click="send"
-          >
-            <el-icon v-if="!sending"><Promotion /></el-icon>
-            <span>{{ sending ? '发送中' : '发送' }}</span>
-          </el-button>
+        <div class="composer-wrap">
+          <div v-if="pendingImagePreviewUrl" class="pending-image-bar">
+            <img :src="pendingImagePreviewUrl" alt="待发送图片预览" class="pending-image-thumb" />
+            <div class="pending-image-meta">
+              <div class="pending-image-name">{{ pendingImageFile?.name || '待发送图片' }}</div>
+              <div class="pending-image-size">
+                {{ pendingImageFile ? formatFileSize(pendingImageFile.size) : '' }} · 随消息一同发送
+              </div>
+            </div>
+            <el-button
+              text
+              circle
+              size="small"
+              class="pending-image-remove"
+              title="移除图片"
+              :disabled="sending"
+              @click="clearPendingImage"
+            >
+              <el-icon><Close /></el-icon>
+            </el-button>
+          </div>
+          <div class="composer-inner">
+            <input
+              ref="imageInputRef"
+              type="file"
+              :accept="CONSULTATION_IMAGE_ACCEPT"
+              class="hidden-file-input"
+              @change="onImageSelected"
+            />
+            <el-button
+              plain
+              class="img-pick-btn"
+              :disabled="!consultationId || sending"
+              title="发送图片（支持 JPG/PNG/WEBP，最大 5MB，也可直接粘贴）"
+              @click="triggerImageSelect"
+            >
+              <el-icon :size="18"><Picture /></el-icon>
+            </el-button>
+            <el-input
+              v-model="inputText"
+              type="textarea"
+              :autosize="{ minRows: 1, maxRows: 4 }"
+              resize="none"
+              placeholder="请输入您想向医生咨询的内容，支持粘贴图片（Enter 发送，Shift + Enter 换行）..."
+              @keydown.enter.exact.prevent="send"
+              @paste="onComposerPaste"
+            />
+            <el-button
+              type="primary"
+              class="send-btn"
+              :loading="sending"
+              :disabled="!consultationId || (!inputText.trim() && !pendingImageFile)"
+              @click="send"
+            >
+              <el-icon v-if="!sending"><Promotion /></el-icon>
+              <span>{{ sending ? (uploadingImage ? '上传中' : '发送中') : '发送' }}</span>
+            </el-button>
+          </div>
         </div>
       </footer>
       <footer class="composer-bar" v-else-if="isCompleted">
@@ -168,12 +231,20 @@
 import { ref, onMounted, nextTick, onBeforeUnmount, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Document, Promotion } from '@element-plus/icons-vue'
+import { ArrowLeft, Close, Document, Picture, Promotion } from '@element-plus/icons-vue'
 import DepartmentIcon from '@/components/DepartmentIcon.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { patientApi } from '@/api/patient'
+import { fileApi } from '@/api/file'
 import { WS_BASE_URL, isHandledApiError, showApiError } from '@/api'
 import { getAuthByPath } from '@/utils/auth'
+import { resolveAssetUrl } from '@/utils/assetUrl'
+import {
+  CONSULTATION_IMAGE_ACCEPT,
+  extractPastedImage,
+  formatFileSize,
+  validateConsultationImage
+} from '@/utils/consultationImage'
 import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
@@ -193,6 +264,11 @@ const isCompleted = computed(() => consultationStatus.value === 'COMPLETED')
 const messages = ref<any[]>([])
 const inputText = ref('')
 const sending = ref(false)
+const uploadingImage = ref(false)
+const imageInputRef = ref<HTMLInputElement | null>(null)
+const pendingImageFile = ref<File | null>(null)
+const pendingImagePreviewUrl = ref('')
+const pendingUploadedUrl = ref('')
 const loading = ref(true)
 const wsConnected = ref(false)
 const wsReconnectFailed = ref(false)
@@ -212,6 +288,68 @@ const statusText = computed(() => {
   if (wsReconnectFailed.value) return '实时通道连接已断开，请点击「重新连接」恢复'
   return wsConnected.value ? '实时问诊消息通道已就绪' : '正在尝试重新连接实时通道...'
 })
+
+const chatImageUrls = computed(() =>
+  messages.value
+    .map(m => resolveAssetUrl(m.imageUrl))
+    .filter(Boolean)
+)
+
+function getImagePreviewIndex(imageUrl?: string) {
+  const resolved = resolveAssetUrl(imageUrl)
+  const idx = chatImageUrls.value.indexOf(resolved)
+  return idx >= 0 ? idx : 0
+}
+
+function setPendingImage(file: File) {
+  const checked = validateConsultationImage(file)
+  if (!checked.ok) {
+    ElMessage.warning(checked.message)
+    return
+  }
+  clearPendingImage()
+  pendingImageFile.value = checked.file
+  pendingImagePreviewUrl.value = URL.createObjectURL(checked.file)
+  pendingUploadedUrl.value = ''
+}
+
+function clearPendingImage() {
+  if (pendingImagePreviewUrl.value) {
+    URL.revokeObjectURL(pendingImagePreviewUrl.value)
+    pendingImagePreviewUrl.value = ''
+  }
+  pendingImageFile.value = null
+  pendingUploadedUrl.value = ''
+}
+
+function triggerImageSelect() {
+  if (!consultationId.value || sending.value || isCompleted.value) return
+  imageInputRef.value?.click()
+}
+
+function onImageSelected(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  target.value = ''
+  if (!file) return
+  setPendingImage(file)
+}
+
+function onComposerPaste(event: ClipboardEvent) {
+  if (!consultationId.value || sending.value || isCompleted.value) return
+  const file = extractPastedImage(event)
+  if (!file) return
+  event.preventDefault()
+  setPendingImage(file)
+}
+
+function onImageLoad() {
+  if (!msgBox.value) return
+  const distanceToBottom = msgBox.value.scrollHeight - msgBox.value.scrollTop - msgBox.value.clientHeight
+  if (distanceToBottom < 260) {
+    scrollBottom()
+  }
+}
 
 function formatPeriod(period?: string) {
   if (!period) return ''
@@ -293,6 +431,7 @@ function handleConsultationFinished(notice?: string) {
   const wasActive = !isCompleted.value
   consultationStatus.value = 'COMPLETED'
   wsReconnectFailed.value = false
+  clearPendingImage()
   disconnectWs()
   if (wasActive) {
     ElMessage.info(notice || '医生已结束本次问诊，您可以前往查看电子病历与处方')
@@ -389,14 +528,36 @@ function connectWs() {
 }
 
 async function send() {
-  if (isCompleted.value || !inputText.value.trim() || !consultationId.value || sending.value) return
+  const text = inputText.value.trim()
+  if (isCompleted.value || (!text && !pendingImageFile.value) || !consultationId.value || sending.value) return
   sending.value = true
   try {
-    const res = await patientApi.sendMessage(consultationId.value, { content: inputText.value.trim() })
+    let imageUrl = pendingUploadedUrl.value
+    if (pendingImageFile.value && !imageUrl) {
+      uploadingImage.value = true
+      try {
+        const uploadRes = await fileApi.uploadConsultationImage(pendingImageFile.value)
+        imageUrl = uploadRes.data?.url || ''
+        if (!imageUrl) {
+          ElMessage.error('图片上传失败，未返回有效地址')
+          return
+        }
+        pendingUploadedUrl.value = imageUrl
+      } finally {
+        uploadingImage.value = false
+      }
+    }
+
+    const payload: { content?: string; imageUrl?: string } = {}
+    if (text) payload.content = text
+    if (imageUrl) payload.imageUrl = imageUrl
+
+    const res = await patientApi.sendMessage(consultationId.value, payload)
     if (!messages.value.some(m => m.id === res.data.id)) {
       messages.value.push(res.data)
     }
     inputText.value = ''
+    clearPendingImage()
     scrollBottom()
   } catch (e: any) {
     const code = e?.response?.data?.code
@@ -407,6 +568,7 @@ async function send() {
       showApiError(e, '消息发送失败')
     }
   } finally {
+    uploadingImage.value = false
     sending.value = false
   }
 }
@@ -441,6 +603,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unmounted = true
+  clearPendingImage()
   document.removeEventListener('visibilitychange', onVisibilityChange)
   clearHeartbeat()
   if (reconnectTimer) clearTimeout(reconnectTimer)
@@ -721,7 +884,48 @@ onBeforeUnmount(() => {
   font-size: 14.5px;
   line-height: 1.6;
   word-break: break-word;
+}
+
+.msg-bubble.is-image-only {
+  padding: 6px;
+}
+
+.msg-image-wrap {
+  line-height: 0;
+}
+
+.msg-image-wrap + .msg-text {
+  margin-top: 8px;
+}
+
+.msg-image {
+  display: block;
+  width: 220px;
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: 10px;
+  cursor: zoom-in;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.msg-image-error {
+  width: 180px;
+  height: 120px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.08);
+  color: inherit;
+  opacity: 0.78;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.msg-text {
   white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .msg-row.is-me .msg-bubble {
@@ -745,12 +949,74 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.composer-inner {
+.composer-wrap {
   max-width: 820px;
   margin: 0 auto;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pending-image-bar {
+  display: flex;
+  align-items: center;
   gap: 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border);
+}
+
+.pending-image-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--sm-border-light);
+}
+
+.pending-image-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.pending-image-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-image-size {
+  font-size: 12px;
+  color: var(--sm-text-muted);
+  margin-top: 2px;
+}
+
+.pending-image-remove {
+  flex-shrink: 0;
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.composer-inner {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.img-pick-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  flex-shrink: 0;
 }
 
 .composer-inner :deep(.el-textarea__inner) {

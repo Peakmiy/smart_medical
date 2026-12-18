@@ -18,6 +18,8 @@ public interface ConsultationService {
 
     ChatMessage sendMessage(Long consultationId, Long senderId, String senderType, String content);
 
+    ChatMessage sendMessage(Long consultationId, Long senderId, String senderType, String content, String imageUrl);
+
     void finishConsultation(Long consultationId, Long doctorId);
 
     Consultation getById(Long id);

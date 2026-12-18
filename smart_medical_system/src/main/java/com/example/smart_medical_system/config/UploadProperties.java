@@ -27,6 +27,11 @@ public class UploadProperties {
      */
     private long avatarMaxSizeBytes = 2L * 1024 * 1024;
 
+    /**
+     * 问诊图片最大体积（字节），默认 5MB
+     */
+    private long consultationImageMaxSizeBytes = 5L * 1024 * 1024;
+
     public Path resolveBasePath() {
         String dir = (baseDir == null || baseDir.isBlank()) ? "./uploads" : baseDir.trim();
         return Paths.get(dir).toAbsolutePath().normalize();
@@ -45,5 +50,9 @@ public class UploadProperties {
 
     public long getEffectiveAvatarMaxSizeBytes() {
         return avatarMaxSizeBytes > 0 ? avatarMaxSizeBytes : 2L * 1024 * 1024;
+    }
+
+    public long getEffectiveConsultationImageMaxSizeBytes() {
+        return consultationImageMaxSizeBytes > 0 ? consultationImageMaxSizeBytes : 5L * 1024 * 1024;
     }
 }

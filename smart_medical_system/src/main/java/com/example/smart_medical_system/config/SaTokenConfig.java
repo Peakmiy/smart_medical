@@ -86,7 +86,8 @@ public class SaTokenConfig implements WebMvcConfigurer {
                     "/api/appointments/**",
                     "/api/consultations/**",
                     "/api/medical-records/**",
-                    "/api/prescriptions/**"
+                    "/api/prescriptions/**",
+                    "/api/files/consultation-image"
             ).check(r -> StpUtil.checkRoleOr(AuthContext.ROLE_PATIENT, AuthContext.ROLE_DOCTOR))
                     .stop();
 

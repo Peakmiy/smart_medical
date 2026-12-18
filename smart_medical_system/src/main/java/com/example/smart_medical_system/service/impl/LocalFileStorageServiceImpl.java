@@ -39,19 +39,27 @@ public class LocalFileStorageServiceImpl implements FileStorageService {
 
     @Override
     public String storeAvatar(MultipartFile file) {
+        return storeImage(file, "avatars", uploadProperties.getEffectiveAvatarMaxSizeBytes(), "头像图片");
+    }
+
+    @Override
+    public String storeConsultationImage(MultipartFile file) {
+        return storeImage(file, "consultations", uploadProperties.getEffectiveConsultationImageMaxSizeBytes(), "问诊图片");
+    }
+
+    private String storeImage(MultipartFile file, String categoryDir, long maxBytes, String label) {
         if (file == null || file.isEmpty()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择要上传的头像图片");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择要上传的" + label);
         }
-        long maxBytes = uploadProperties.getEffectiveAvatarMaxSizeBytes();
         if (file.getSize() > maxBytes) {
             long maxMb = Math.max(1L, maxBytes / (1024 * 1024));
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "头像图片不能超过 " + maxMb + "MB");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, label + "不能超过 " + maxMb + "MB");
         }
 
         String originalName = file.getOriginalFilename();
         String ext = extractExtension(originalName);
         if (ext == null || !ALLOWED_EXTENSIONS.contains(ext)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "仅支持 JPG、PNG、WEBP 格式的头像图片");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "仅支持 JPG、PNG、WEBP 格式的" + label);
         }
 
         String contentType = file.getContentType();
@@ -89,7 +97,7 @@ public class LocalFileStorageServiceImpl implements FileStorageService {
         String monthFolder = LocalDate.now().format(MONTH_FMT);
         String filename = UUID.randomUUID().toString().replace("-", "") + "." + detectedType;
         Path basePath = uploadProperties.resolveBasePath();
-        Path targetDir = basePath.resolve("avatars").resolve(monthFolder).normalize();
+        Path targetDir = basePath.resolve(categoryDir).resolve(monthFolder).normalize();
         Path targetFile = targetDir.resolve(filename).normalize();
         if (!targetFile.startsWith(basePath)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "非法的文件存储路径");
@@ -101,11 +109,11 @@ public class LocalFileStorageServiceImpl implements FileStorageService {
                 Files.copy(in, targetFile, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            log.error("Failed to store avatar file | target={}", targetFile, e);
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "头像保存失败，请稍后重试");
+            log.error("Failed to store {} file | target={}", categoryDir, targetFile, e);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, label + "保存失败，请稍后重试");
         }
 
-        return uploadProperties.getNormalizedUrlPrefix() + "/avatars/" + monthFolder + "/" + filename;
+        return uploadProperties.getNormalizedUrlPrefix() + "/" + categoryDir + "/" + monthFolder + "/" + filename;
     }
 
     private String extractExtension(String filename) {

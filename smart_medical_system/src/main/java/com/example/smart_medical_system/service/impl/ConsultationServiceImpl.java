@@ -4,8 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
+import com.example.smart_medical_system.common.ConsultationImageUrlValidator;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.config.UploadProperties;
 import com.example.smart_medical_system.entity.*;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.ConsultationStatus;
@@ -44,6 +46,7 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final ConsultationWebSocketHandler wsHandler;
     private final RealtimeNotificationService realtimeNotificationService;
     private final TransactionTemplate transactionTemplate;
+    private final UploadProperties uploadProperties;
 
     @Override
     public Page<Consultation> listByPatient(Long patientId, int page, int size) {
@@ -101,8 +104,17 @@ public class ConsultationServiceImpl implements ConsultationService {
     @Override
     @Transactional
     public ChatMessage sendMessage(Long consultationId, Long senderId, String senderType, String content) {
-        if (content == null || content.isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "消息内容不能为空");
+        return sendMessage(consultationId, senderId, senderType, content, null);
+    }
+
+    @Override
+    @Transactional
+    public ChatMessage sendMessage(Long consultationId, Long senderId, String senderType, String content, String imageUrl) {
+        String normalizedContent = (content == null || content.isBlank()) ? null : content.trim();
+        String urlPrefix = uploadProperties != null ? uploadProperties.getNormalizedUrlPrefix() : null;
+        String normalizedImageUrl = ConsultationImageUrlValidator.normalizeAndValidate(imageUrl, urlPrefix);
+        if (normalizedContent == null && normalizedImageUrl == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "消息内容和图片不能同时为空");
         }
         Consultation c = verifyParticipant(consultationId, senderId, senderType);
         if (!ConsultationStatus.IN_PROGRESS.matches(c.getStatus())) {
@@ -117,7 +129,8 @@ public class ConsultationServiceImpl implements ConsultationService {
         msg.setConsultationId(consultationId);
         msg.setSenderType(normalizedSenderType);
         msg.setSenderId(senderId);
-        msg.setContent(content.trim());
+        msg.setContent(normalizedContent);
+        msg.setImageUrl(normalizedImageUrl);
         msg.setSendTime(LocalDateTime.now());
         chatMessageMapper.insert(msg);
         msg.setSenderName(resolveSenderName(normalizedSenderType, senderId));

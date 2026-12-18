@@ -111,6 +111,7 @@ app:
     base-dir: ${APP_UPLOAD_BASE_DIR:./uploads}
     url-prefix: /uploads
     avatar-max-size-bytes: 2097152
+    consultation-image-max-size-bytes: 5242880
 
 # 日志
 logging:
