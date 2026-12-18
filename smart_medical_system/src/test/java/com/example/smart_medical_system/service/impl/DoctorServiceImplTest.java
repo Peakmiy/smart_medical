@@ -2,13 +2,17 @@ package com.example.smart_medical_system.service.impl;
 
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
+import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.DoctorProfileUpdateRequest;
+import com.example.smart_medical_system.dto.DoctorScheduleUpdateRequest;
+import com.example.smart_medical_system.dto.ScheduleUpdateResultVO;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
+import com.example.smart_medical_system.service.ScheduleManagementService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -36,6 +40,8 @@ class DoctorServiceImplTest {
     private ScheduleCacheService scheduleCacheService;
     @Mock
     private AppointmentStockService appointmentStockService;
+    @Mock
+    private ScheduleManagementService scheduleManagementService;
 
     @InjectMocks
     private DoctorServiceImpl doctorService;
@@ -115,5 +121,32 @@ class DoctorServiceImplTest {
         DoctorProfileUpdateRequest unsafeReq = new DoctorProfileUpdateRequest();
         unsafeReq.setAvatar("javascript:alert(1)");
         assertThrows(BusinessException.class, () -> doctorService.updateProfile(5L, unsafeReq));
+    }
+
+    @Test
+    void updateSchedule_delegatesWithDoctorOwnershipAndNoAdminNotification() {
+        DoctorScheduleUpdateRequest req = new DoctorScheduleUpdateRequest();
+        req.setMaxPatients(30);
+        req.setStatus(0);
+        req.setSuspendReason("临时调休");
+        ScheduleUpdateResultVO expected = new ScheduleUpdateResultVO(15L, 0, 2, 1, 0);
+        when(scheduleManagementService.updateSchedule(eq(15L), any(AdminScheduleRequest.class), eq(5L), eq(false)))
+                .thenReturn(expected);
+
+        ScheduleUpdateResultVO res = doctorService.updateSchedule(5L, 15L, req);
+
+        assertSame(expected, res);
+        ArgumentCaptor<AdminScheduleRequest> captor = ArgumentCaptor.forClass(AdminScheduleRequest.class);
+        verify(scheduleManagementService).updateSchedule(eq(15L), captor.capture(), eq(5L), eq(false));
+        assertNull(captor.getValue().getDoctorId());
+        assertEquals(30, captor.getValue().getMaxPatients());
+        assertEquals(0, captor.getValue().getStatus());
+        assertEquals("临时调休", captor.getValue().getSuspendReason());
+    }
+
+    @Test
+    void deleteSchedule_delegatesWithDoctorOwnership() {
+        doctorService.deleteSchedule(5L, 15L);
+        verify(scheduleManagementService).deleteSchedule(15L, 5L);
     }
 }

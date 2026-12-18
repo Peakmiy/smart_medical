@@ -165,6 +165,15 @@
             </span>
           </div>
 
+          <!-- 取消/停诊原因提示 -->
+          <div
+            v-if="a.status === 'CANCELLED' && a.cancelReason"
+            class="cancel-reason-banner"
+          >
+            <el-icon><WarningFilled /></el-icon>
+            <span>{{ a.cancelReason }}</span>
+          </div>
+
           <!-- 紧凑单行凭证/时间摘要条 -->
           <div class="ticket-meta-strip">
             <template v-if="a.payTime || a.refundStatus === 'REFUNDED'">
@@ -328,7 +337,8 @@ import {
   ChatDotRound,
   Document,
   Clock,
-  CircleCheck
+  CircleCheck,
+  WarningFilled
 } from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
 import { patientApi, type PatientAppointmentQueryParams } from '@/api/patient'
@@ -665,7 +675,8 @@ onMounted(() => {
     if (
       evt.event === 'APPOINTMENT_CONFIRMED' ||
       evt.event === 'APPOINTMENT_COMPLETED' ||
-      evt.event === 'APPOINTMENT_CANCELLED'
+      evt.event === 'APPOINTMENT_CANCELLED' ||
+      evt.event === 'SCHEDULE_SUSPENDED'
     ) {
       load(true)
     }
@@ -1196,6 +1207,19 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   color: var(--sm-text-muted);
   font-family: var(--sm-font-mono);
+}
+
+.cancel-reason-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid rgba(217, 119, 6, 0.25);
+  color: #b45309;
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 /* ---------- 分页 ---------- */

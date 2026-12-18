@@ -22,6 +22,7 @@ public class Appointment {
     private String payTradeNo;
     private String refundStatus;
     private LocalDateTime refundTime;
+    private String cancelReason;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
     private LocalDateTime payTime;

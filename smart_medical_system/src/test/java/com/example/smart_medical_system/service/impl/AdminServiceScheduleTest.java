@@ -11,6 +11,8 @@ import com.example.smart_medical_system.dto.AdminDoctorRequest;
 import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
+import com.example.smart_medical_system.dto.ScheduleImpactVO;
+import com.example.smart_medical_system.dto.ScheduleUpdateResultVO;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
@@ -25,6 +27,7 @@ import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
+import com.example.smart_medical_system.service.ScheduleManagementService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeAll;
@@ -71,6 +74,8 @@ class AdminServiceScheduleTest {
     private ScheduleCacheService scheduleCacheService;
     @Mock
     private AppointmentStockService appointmentStockService;
+    @Mock
+    private ScheduleManagementService scheduleManagementService;
     @Spy
     private AppointmentProperties appointmentProperties = new AppointmentProperties();
 
@@ -140,53 +145,18 @@ class AdminServiceScheduleTest {
     }
 
     @Test
-    void deleteSchedule_throwsNotFoundWhenMissing() {
-        when(scheduleMapper.selectById(999L)).thenReturn(null);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> adminService.deleteSchedule(999L));
-        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+    void deleteSchedule_delegatesToScheduleManagementService() {
+        adminService.deleteSchedule(12L);
+        verify(scheduleManagementService).deleteSchedule(12L, null);
     }
 
     @Test
-    void deleteSchedule_rejectsWhenReservedCountPositive() {
-        Schedule schedule = new Schedule();
-        schedule.setId(10L);
-        schedule.setReservedCount(1);
-        when(scheduleMapper.selectById(10L)).thenReturn(schedule);
+    void getScheduleImpact_delegatesToScheduleManagementService() {
+        ScheduleImpactVO impact = new ScheduleImpactVO(12L, 1, 2, 2, 0, 0, true, null);
+        when(scheduleManagementService.getSuspendImpact(12L, null)).thenReturn(impact);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> adminService.deleteSchedule(10L));
-        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
-        verify(scheduleMapper, never()).delete(any());
-    }
-
-    @Test
-    void deleteSchedule_rejectsWhenNonCancelledAppointmentsExist() {
-        Schedule schedule = new Schedule();
-        schedule.setId(11L);
-        schedule.setReservedCount(0);
-        when(scheduleMapper.selectById(11L)).thenReturn(schedule);
-        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> adminService.deleteSchedule(11L));
-        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
-        verify(scheduleMapper, never()).delete(any());
-    }
-
-    @Test
-    void deleteSchedule_detachesCancelledAppointmentsAndDeletes() {
-        Schedule schedule = new Schedule();
-        schedule.setId(12L);
-        schedule.setReservedCount(0);
-        when(scheduleMapper.selectById(12L)).thenReturn(schedule);
-        when(appointmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
-        when(appointmentMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
-        when(scheduleMapper.delete(any(LambdaQueryWrapper.class))).thenReturn(1);
-
-        assertDoesNotThrow(() -> adminService.deleteSchedule(12L));
-
-        verify(appointmentMapper).update(isNull(), any(LambdaUpdateWrapper.class));
-        verify(scheduleMapper).delete(any(LambdaQueryWrapper.class));
-        verify(appointmentStockService).evictAfterCommit(12L);
+        ScheduleImpactVO res = adminService.getScheduleImpact(12L);
+        assertSame(impact, res);
     }
 
     @Test
@@ -247,22 +217,16 @@ class AdminServiceScheduleTest {
     }
 
     @Test
-    void updateSchedule_rejectsMaxPatientsLessThanReservedCount() {
-        Schedule before = new Schedule();
-        before.setId(50L);
-        before.setDoctorId(7L);
-        before.setScheduleDate(LocalDate.now().plusDays(1));
-        before.setPeriod("AM");
-        before.setMaxPatients(20);
-        before.setReservedCount(8);
-        when(scheduleMapper.selectById(50L)).thenReturn(before);
-
+    void updateSchedule_delegatesToScheduleManagementServiceWithAdminNotification() {
         AdminScheduleRequest req = new AdminScheduleRequest();
-        req.setMaxPatients(5);
+        req.setMaxPatients(25);
+        ScheduleUpdateResultVO expected = new ScheduleUpdateResultVO(50L, 1, 0, 0, 0);
+        when(scheduleManagementService.updateSchedule(50L, req, null, true)).thenReturn(expected);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> adminService.updateSchedule(50L, req));
-        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
-        verify(scheduleMapper, never()).updateById(any(Schedule.class));
+        ScheduleUpdateResultVO actual = adminService.updateSchedule(50L, req);
+
+        assertSame(expected, actual);
+        verify(scheduleManagementService).updateSchedule(50L, req, null, true);
     }
 
     @Test

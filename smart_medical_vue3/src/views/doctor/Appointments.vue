@@ -15,6 +15,7 @@
           <el-tab-pane label="已支付" name="PAID" />
           <el-tab-pane label="就诊中" name="IN_PROGRESS" />
           <el-tab-pane label="已完成" name="COMPLETED" />
+          <el-tab-pane label="已取消" name="CANCELLED" />
         </el-tabs>
 
         <div class="date-filter-group">
@@ -88,11 +89,20 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="120">
+        <el-table-column prop="status" label="状态" min-width="150">
           <template #default="{ row }">
-            <span class="sm-badge" :class="statusClass(row.status)">
-              {{ statusText(row.status) }}
-            </span>
+            <div class="status-cell">
+              <span class="sm-badge" :class="statusClass(row.status)">
+                {{ statusText(row.status) }}
+              </span>
+              <span
+                v-if="row.status === 'CANCELLED' && row.cancelReason"
+                class="cancel-reason-sub"
+                :title="row.cancelReason"
+              >
+                {{ row.cancelReason }}
+              </span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="200" align="right">
@@ -239,7 +249,8 @@ onMounted(() => {
     if (
       evt.event === 'APPOINTMENT_CREATED' ||
       evt.event === 'APPOINTMENT_PAID' ||
-      evt.event === 'APPOINTMENT_CANCELLED'
+      evt.event === 'APPOINTMENT_CANCELLED' ||
+      evt.event === 'SCHEDULE_SUSPENDED'
     ) {
       load(true)
     }
@@ -369,5 +380,20 @@ watch([tab, selectedDate], () => load())
   background: #ecfdf5;
   color: #047857;
   border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.status-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.cancel-reason-sub {
+  font-size: 11.5px;
+  color: #b45309;
+  line-height: 1.35;
+  max-width: 200px;
+  word-break: break-word;
 }
 </style>

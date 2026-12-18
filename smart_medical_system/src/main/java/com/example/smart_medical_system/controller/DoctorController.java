@@ -4,9 +4,7 @@ import com.example.smart_medical_system.common.Result;
 import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.*;
 import com.example.smart_medical_system.entity.Medicine;
-import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.mapper.MedicineMapper;
-import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -26,7 +24,6 @@ public class DoctorController {
     private final ConsultationService consultationService;
     private final MedicalRecordService medicalRecordService;
     private final PrescriptionService prescriptionService;
-    private final ScheduleMapper scheduleMapper;
     private final MedicineMapper medicineMapper;
 
     @PostMapping("/login")
@@ -52,12 +49,11 @@ public class DoctorController {
     }
 
     @GetMapping("/schedules")
-    public Result<?> getSchedules(@RequestParam(defaultValue = "1") int page,
+    public Result<?> getSchedules(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate scheduleDate,
+                                  @RequestParam(required = false) Integer status,
+                                  @RequestParam(defaultValue = "1") int page,
                                   @RequestParam(defaultValue = "10") int size) {
-        return Result.ok(scheduleMapper.selectPage(new Page<>(page, size),
-                new LambdaQueryWrapper<Schedule>()
-                        .eq(Schedule::getDoctorId, AuthContext.getCurrentUserId())
-                        .orderByAsc(Schedule::getScheduleDate)));
+        return Result.ok(doctorService.listSchedules(AuthContext.getCurrentUserId(), scheduleDate, status, page, size));
     }
 
     @PostMapping("/schedules")
@@ -68,6 +64,22 @@ public class DoctorController {
     @PostMapping("/schedules/batch")
     public Result<?> batchSchedule(@RequestBody BatchScheduleRequest req) {
         doctorService.batchSchedule(AuthContext.getCurrentUserId(), req);
+        return Result.ok();
+    }
+
+    @GetMapping("/schedules/{id}/impact")
+    public Result<?> getScheduleImpact(@PathVariable Long id) {
+        return Result.ok(doctorService.getScheduleImpact(AuthContext.getCurrentUserId(), id));
+    }
+
+    @PutMapping("/schedules/{id}")
+    public Result<?> updateSchedule(@PathVariable Long id, @Valid @RequestBody DoctorScheduleUpdateRequest req) {
+        return Result.ok(doctorService.updateSchedule(AuthContext.getCurrentUserId(), id, req));
+    }
+
+    @DeleteMapping("/schedules/{id}")
+    public Result<?> deleteSchedule(@PathVariable Long id) {
+        doctorService.deleteSchedule(AuthContext.getCurrentUserId(), id);
         return Result.ok();
     }
 

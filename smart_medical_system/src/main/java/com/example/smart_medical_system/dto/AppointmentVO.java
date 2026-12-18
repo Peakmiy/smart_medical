@@ -25,6 +25,7 @@ public class AppointmentVO {
     private String payTradeNo;
     private String refundStatus;
     private LocalDateTime refundTime;
+    private String cancelReason;
     private LocalDateTime createTime;
     private LocalDateTime payTime;
     private LocalDateTime payExpireTime;
@@ -58,6 +59,7 @@ public class AppointmentVO {
         vo.setPayTradeNo(a.getPayTradeNo());
         vo.setRefundStatus(a.getRefundStatus());
         vo.setRefundTime(a.getRefundTime());
+        vo.setCancelReason(a.getCancelReason());
         vo.setCreateTime(a.getCreateTime());
         vo.setPayTime(a.getPayTime());
         vo.setPayExpireTime(payExpireTime);

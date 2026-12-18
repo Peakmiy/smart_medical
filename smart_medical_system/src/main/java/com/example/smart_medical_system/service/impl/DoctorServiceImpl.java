@@ -7,12 +7,16 @@ import com.example.smart_medical_system.common.AvatarUrlValidator;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.BatchScheduleRequest;
 import com.example.smart_medical_system.dto.DoctorLoginRequest;
 import com.example.smart_medical_system.dto.DoctorProfileUpdateRequest;
+import com.example.smart_medical_system.dto.DoctorScheduleUpdateRequest;
 import com.example.smart_medical_system.dto.LoginResponse;
 import com.example.smart_medical_system.dto.PasswordChangeRequest;
+import com.example.smart_medical_system.dto.ScheduleImpactVO;
 import com.example.smart_medical_system.dto.ScheduleRequest;
+import com.example.smart_medical_system.dto.ScheduleUpdateResultVO;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Schedule;
@@ -24,6 +28,7 @@ import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DoctorService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
+import com.example.smart_medical_system.service.ScheduleManagementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -47,6 +52,7 @@ public class DoctorServiceImpl implements DoctorService {
     private final PasswordEncoder passwordEncoder;
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentStockService appointmentStockService;
+    private final ScheduleManagementService scheduleManagementService;
 
     @Override
     public LoginResponse login(DoctorLoginRequest req) {
@@ -150,6 +156,22 @@ public class DoctorServiceImpl implements DoctorService {
     }
 
     @Override
+    public Page<Schedule> listSchedules(Long doctorId, LocalDate scheduleDate, Integer status, int page, int size) {
+        LambdaQueryWrapper<Schedule> qw = new LambdaQueryWrapper<Schedule>()
+                .eq(Schedule::getDoctorId, doctorId);
+        if (scheduleDate != null) {
+            qw.eq(Schedule::getScheduleDate, scheduleDate);
+        }
+        if (status != null) {
+            qw.eq(Schedule::getStatus, status);
+        }
+        qw.orderByAsc(Schedule::getScheduleDate)
+                .orderByAsc(Schedule::getPeriod)
+                .orderByAsc(Schedule::getId);
+        return scheduleMapper.selectPage(new Page<>(page, size), qw);
+    }
+
+    @Override
     @Transactional
     public Schedule addSchedule(Long doctorId, ScheduleRequest req) {
         LocalDate date = parseScheduleDate(req.getScheduleDate(), "排班日期格式不正确");
@@ -190,6 +212,7 @@ public class DoctorServiceImpl implements DoctorService {
         }
         validatePeriodAndCapacity(req.getPeriod(), req.getMaxPatients());
         List<LocalDate> insertedDates = new ArrayList<>();
+        List<Long> insertedIds = new ArrayList<>();
         for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
             if (d.isBefore(LocalDate.now())) continue;
             if (req.getWeekDays() != null && !req.getWeekDays().isEmpty()
@@ -212,8 +235,40 @@ public class DoctorServiceImpl implements DoctorService {
             s.setStatus(1);
             scheduleMapper.insert(s);
             insertedDates.add(d);
+            if (s.getId() != null) {
+                insertedIds.add(s.getId());
+            }
         }
         scheduleCacheService.evictDatesForDoctor(doctorId, insertedDates);
+        for (Long scheduleId : insertedIds) {
+            appointmentStockService.syncAfterCommit(scheduleId);
+        }
+    }
+
+    @Override
+    public ScheduleImpactVO getScheduleImpact(Long doctorId, Long scheduleId) {
+        return scheduleManagementService.getSuspendImpact(scheduleId, doctorId);
+    }
+
+    @Override
+    @Transactional
+    public ScheduleUpdateResultVO updateSchedule(Long doctorId, Long scheduleId, DoctorScheduleUpdateRequest req) {
+        if (req == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
+        }
+        AdminScheduleRequest mapped = new AdminScheduleRequest();
+        mapped.setScheduleDate(req.getScheduleDate());
+        mapped.setPeriod(req.getPeriod());
+        mapped.setMaxPatients(req.getMaxPatients());
+        mapped.setStatus(req.getStatus());
+        mapped.setSuspendReason(req.getSuspendReason());
+        return scheduleManagementService.updateSchedule(scheduleId, mapped, doctorId, false);
+    }
+
+    @Override
+    @Transactional
+    public void deleteSchedule(Long doctorId, Long scheduleId) {
+        scheduleManagementService.deleteSchedule(scheduleId, doctorId);
     }
 
     private LocalDate parseScheduleDate(String raw, String errMsg) {

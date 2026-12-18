@@ -9,6 +9,8 @@ import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.dto.LoginResponse;
+import com.example.smart_medical_system.dto.ScheduleImpactVO;
+import com.example.smart_medical_system.dto.ScheduleUpdateResultVO;
 import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
@@ -49,9 +51,13 @@ public interface AdminService {
 
     Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, int page, int size);
 
+    Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, Integer status, int page, int size);
+
     Schedule addSchedule(AdminScheduleRequest req);
 
-    void updateSchedule(Long id, AdminScheduleRequest req);
+    ScheduleImpactVO getScheduleImpact(Long id);
+
+    ScheduleUpdateResultVO updateSchedule(Long id, AdminScheduleRequest req);
 
     void deleteSchedule(Long id);
 

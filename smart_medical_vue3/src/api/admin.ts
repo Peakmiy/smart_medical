@@ -18,7 +18,10 @@ export const adminApi = {
   deleteMedicine: (id: number) => api.delete(`/admin/medicines/${id}`),
   getSchedules: (params?: any) => api.get('/admin/schedules', { params }),
   addSchedule: (data: any) => api.post('/admin/schedules', data),
+  getScheduleImpact: (id: number) => api.get(`/admin/schedules/${id}/impact`),
   updateSchedule: (id: number, data: any) => api.put(`/admin/schedules/${id}`, data),
+  syncScheduleStock: (scheduleId?: number) =>
+    api.post('/admin/schedules/stock/sync', null, { params: scheduleId ? { scheduleId } : undefined }),
   deleteSchedule: (id: number) => api.delete(`/admin/schedules/${id}`),
   batchDeleteSchedules: (ids: number[]) => api.post('/admin/schedules/batch-delete', { ids }),
   getAppointmentStats: () => api.get('/admin/statistics/appointments'),

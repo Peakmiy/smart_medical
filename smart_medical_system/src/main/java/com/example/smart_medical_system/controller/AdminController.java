@@ -124,9 +124,10 @@ public class AdminController {
     public Result<?> listSchedules(@RequestParam(required = false) Long doctorId,
                                     @RequestParam(required = false) String doctorName,
                                     @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate scheduleDate,
+                                    @RequestParam(required = false) Integer status,
                                     @RequestParam(defaultValue = "1") int page,
                                     @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(adminService.listSchedules(doctorId, doctorName, scheduleDate, page, size));
+        return Result.ok(adminService.listSchedules(doctorId, doctorName, scheduleDate, status, page, size));
     }
 
     @PostMapping("/schedules")
@@ -134,10 +135,14 @@ public class AdminController {
         return Result.ok(adminService.addSchedule(req));
     }
 
+    @GetMapping("/schedules/{id}/impact")
+    public Result<?> getScheduleImpact(@PathVariable Long id) {
+        return Result.ok(adminService.getScheduleImpact(id));
+    }
+
     @PutMapping("/schedules/{id}")
     public Result<?> updateSchedule(@PathVariable Long id, @Valid @RequestBody AdminScheduleRequest req) {
-        adminService.updateSchedule(id, req);
-        return Result.ok();
+        return Result.ok(adminService.updateSchedule(id, req));
     }
 
     @PostMapping("/schedules/stock/sync")

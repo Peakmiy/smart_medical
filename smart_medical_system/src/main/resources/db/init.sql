@@ -91,6 +91,7 @@ CREATE TABLE appointment (
     pay_trade_no VARCHAR(64) COMMENT '模拟支付交易流水号',
     refund_status VARCHAR(20) NOT NULL DEFAULT 'NONE' COMMENT '退款状态：NONE-未退款 REFUNDED-已退款',
     refund_time DATETIME COMMENT '退款时间',
+    cancel_reason VARCHAR(255) COMMENT '取消原因（如患者主动取消、超时未支付、排班停诊等）',
     create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
     pay_time DATETIME COMMENT '支付时间',
     update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',

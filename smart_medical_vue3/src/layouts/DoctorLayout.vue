@@ -118,6 +118,30 @@ function handleDoctorNotification(evt: RealtimeNotificationEvent) {
       type: 'warning',
       duration: 4000
     })
+  } else if (evt.event === 'SCHEDULE_SUSPENDED') {
+    ElNotification({
+      title: evt.title || '排班已停诊',
+      message: evt.message || '您的门诊排班已被设为停诊，点击查看排班管理',
+      type: 'warning',
+      duration: 7000,
+      onClick: () => {
+        if (route.path !== '/doctor/schedules') {
+          router.push('/doctor/schedules')
+        }
+      }
+    })
+  } else if (evt.event === 'SCHEDULE_UPDATED') {
+    ElNotification({
+      title: evt.title || '排班变更通知',
+      message: evt.message || '您的门诊排班信息已更新，点击查看排班管理',
+      type: 'info',
+      duration: 5000,
+      onClick: () => {
+        if (route.path !== '/doctor/schedules') {
+          router.push('/doctor/schedules')
+        }
+      }
+    })
   }
 }
 

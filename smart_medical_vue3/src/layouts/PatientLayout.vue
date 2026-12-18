@@ -207,6 +207,18 @@ function handlePatientNotification(evt: RealtimeNotificationEvent) {
         }
       }
     })
+  } else if (evt.event === 'SCHEDULE_SUSPENDED') {
+    ElNotification({
+      title: evt.title || '门诊停诊通知',
+      message: evt.message || '您预约的门诊已停诊，预约已自动取消并退款，点击查看详情',
+      type: 'warning',
+      duration: 8000,
+      onClick: () => {
+        if (route.path !== '/patient/appointments') {
+          router.push('/patient/appointments')
+        }
+      }
+    })
   }
 }
 

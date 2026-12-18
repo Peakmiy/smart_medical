@@ -644,6 +644,28 @@ class AppointmentServiceImplTest {
     }
 
     @Test
+    void pay_rejectsSuspendedSchedule() {
+        Appointment active = new Appointment();
+        active.setId(108L);
+        active.setPatientId(9L);
+        active.setScheduleId(88L);
+        active.setStatus("UNPAID");
+        active.setCreateTime(LocalDateTime.now().minusMinutes(2));
+
+        Schedule suspended = new Schedule();
+        suspended.setId(88L);
+        suspended.setStatus(0);
+
+        when(appointmentMapper.selectById(108L)).thenReturn(active);
+        when(scheduleMapper.selectById(88L)).thenReturn(suspended);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> appointmentService.pay(108L, 9L));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("已停诊"));
+        verify(appointmentMapper, never()).update(isNull(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
     void cancel_paidAppointmentMarksRefundedAndReleasesSlot() {
         LocalDate date = LocalDate.now().plusDays(1);
         Appointment paid = new Appointment();

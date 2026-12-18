@@ -4,6 +4,7 @@ import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.PeriodEnum;
 import com.example.smart_medical_system.mapper.DoctorMapper;
@@ -104,6 +105,80 @@ public class RealtimeNotificationServiceImpl implements RealtimeNotificationServ
                 "医生已结束本次问诊，您可以点击查看电子病历与处方"
         );
         pushAfterCommit(AuthContext.ROLE_PATIENT, patientId, payload);
+    }
+
+    @Override
+    public void notifyPatientScheduleSuspended(Appointment appointment, String reason, boolean refunded) {
+        if (appointment == null || appointment.getPatientId() == null) return;
+        String doctorName = resolveDoctorName(appointment.getDoctorId());
+        String periodText = formatPeriod(appointment.getPeriod());
+        String reasonPart = (reason != null && !reason.isBlank()) ? "（原因：" + reason.trim() + "）" : "";
+        String refundPart = refunded ? "，挂号费已自动原路退回" : "";
+        String message = String.format(
+                "您预约的 %s %s %s 门诊已停诊%s，预约已自动取消%s，请按需重新预约",
+                appointment.getAppointmentDate(), periodText, doctorName, reasonPart, refundPart
+        );
+        Map<String, Object> payload = buildEvent(
+                "SCHEDULE_SUSPENDED",
+                appointment.getId(),
+                null,
+                AppointmentStatus.CANCELLED.getCode(),
+                "门诊停诊通知",
+                message
+        );
+        if (appointment.getScheduleId() != null) {
+            payload.put("scheduleId", appointment.getScheduleId());
+        }
+        pushAfterCommit(AuthContext.ROLE_PATIENT, appointment.getPatientId(), payload);
+    }
+
+    @Override
+    public void notifyDoctorScheduleSuspended(Schedule schedule, int cancelledCount, int refundedCount, String reason) {
+        if (schedule == null || schedule.getDoctorId() == null) return;
+        String periodText = formatPeriod(schedule.getPeriod());
+        String reasonPart = (reason != null && !reason.isBlank()) ? "（原因：" + reason.trim() + "）" : "";
+        String impactPart = cancelledCount > 0
+                ? String.format("，已自动取消 %d 条未开诊预约（含退款 %d 条）", cancelledCount, refundedCount)
+                : "";
+        String message = String.format(
+                "您 %s %s 的门诊排班已被设为停诊%s%s",
+                schedule.getScheduleDate(), periodText, reasonPart, impactPart
+        );
+        Map<String, Object> payload = buildEvent(
+                "SCHEDULE_SUSPENDED",
+                null,
+                null,
+                "SUSPENDED",
+                "排班已停诊",
+                message
+        );
+        if (schedule.getId() != null) {
+            payload.put("scheduleId", schedule.getId());
+        }
+        pushAfterCommit(AuthContext.ROLE_DOCTOR, schedule.getDoctorId(), payload);
+    }
+
+    @Override
+    public void notifyDoctorScheduleUpdated(Schedule schedule, String summary) {
+        if (schedule == null || schedule.getDoctorId() == null) return;
+        String periodText = formatPeriod(schedule.getPeriod());
+        String detail = (summary != null && !summary.isBlank()) ? summary.trim() : "排班信息已由管理员更新";
+        String message = String.format(
+                "您 %s %s 的门诊排班已更新：%s",
+                schedule.getScheduleDate(), periodText, detail
+        );
+        Map<String, Object> payload = buildEvent(
+                "SCHEDULE_UPDATED",
+                null,
+                null,
+                Integer.valueOf(1).equals(schedule.getStatus()) ? "ACTIVE" : "SUSPENDED",
+                "排班变更通知",
+                message
+        );
+        if (schedule.getId() != null) {
+            payload.put("scheduleId", schedule.getId());
+        }
+        pushAfterCommit(AuthContext.ROLE_DOCTOR, schedule.getDoctorId(), payload);
     }
 
     private void pushAfterCommit(String role, Long userId, Map<String, Object> payload) {

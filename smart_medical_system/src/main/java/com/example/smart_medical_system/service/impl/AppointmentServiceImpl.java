@@ -255,6 +255,13 @@ public class AppointmentServiceImpl implements AppointmentService {
         if (appt == null || !appt.getPatientId().equals(patientId)) {
             throw new BusinessException(ErrorCode.APPOINTMENT_NOT_FOUND);
         }
+        // 支付前校验排班是否已停诊，避免并发停诊时继续支付
+        if (appt.getScheduleId() != null) {
+            Schedule schedule = scheduleMapper.selectById(appt.getScheduleId());
+            if (schedule != null && !Integer.valueOf(1).equals(schedule.getStatus())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "该排班已停诊，无法继续支付");
+            }
+        }
         // 支付前惰性超时校验：即便定时任务尚未扫到，超时订单也不允许再支付，立即在独立事务中释放号源
         if (AppointmentStatus.UNPAID.matches(appt.getStatus()) && isExpired(appt, LocalDateTime.now())) {
             cancelIfExpired(appointmentId);
@@ -307,6 +314,7 @@ public class AppointmentServiceImpl implements AppointmentService {
                     .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
                     .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
                     .set(Appointment::getRefundStatus, RefundStatus.NONE.getCode())
+                    .set(Appointment::getCancelReason, "患者主动取消")
                     .set(Appointment::getUpdateTime, now));
             if (rows > 0) {
                 cancelled = true;
@@ -325,6 +333,7 @@ public class AppointmentServiceImpl implements AppointmentService {
                     .eq(Appointment::getStatus, AppointmentStatus.PAID.getCode())
                     .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
                     .set(Appointment::getRefundStatus, needRefund ? RefundStatus.REFUNDED.getCode() : RefundStatus.NONE.getCode())
+                    .set(Appointment::getCancelReason, "患者主动取消")
                     .set(Appointment::getUpdateTime, now);
             if (needRefund) {
                 updateWrapper.set(Appointment::getRefundTime, now);
@@ -655,6 +664,7 @@ public class AppointmentServiceImpl implements AppointmentService {
                 .eq(Appointment::getId, appointmentId)
                 .eq(Appointment::getStatus, AppointmentStatus.UNPAID.getCode())
                 .set(Appointment::getStatus, AppointmentStatus.CANCELLED.getCode())
+                .set(Appointment::getCancelReason, "超过支付时限，系统自动取消")
                 .set(Appointment::getUpdateTime, now));
         if (rows == 0) {
             delayQueueService.remove(appointmentId);

@@ -2,6 +2,7 @@ package com.example.smart_medical_system.dto;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -22,4 +23,7 @@ public class AdminScheduleRequest {
     @Min(value = 0, message = "排班状态无效")
     @Max(value = 1, message = "排班状态无效")
     private Integer status;
+
+    @Size(max = 180, message = "停诊原因不能超过 180 个字符")
+    private String suspendReason;
 }

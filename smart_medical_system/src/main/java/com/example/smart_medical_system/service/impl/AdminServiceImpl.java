@@ -17,6 +17,8 @@ import com.example.smart_medical_system.dto.AdminScheduleRequest;
 import com.example.smart_medical_system.dto.AdminScheduleVO;
 import com.example.smart_medical_system.dto.BatchDeleteScheduleResponse;
 import com.example.smart_medical_system.dto.LoginResponse;
+import com.example.smart_medical_system.dto.ScheduleImpactVO;
+import com.example.smart_medical_system.dto.ScheduleUpdateResultVO;
 import com.example.smart_medical_system.entity.Admin;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Department;
@@ -38,6 +40,7 @@ import com.example.smart_medical_system.service.AdminService;
 import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.ScheduleCacheService;
+import com.example.smart_medical_system.service.ScheduleManagementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -71,6 +74,7 @@ public class AdminServiceImpl implements AdminService {
     private final ScheduleCacheService scheduleCacheService;
     private final AppointmentStockService appointmentStockService;
     private final AppointmentProperties appointmentProperties;
+    private final ScheduleManagementService scheduleManagementService;
 
     private void evictDepartmentCache() {
         departmentCacheService.evict();
@@ -279,6 +283,11 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, int page, int size) {
+        return listSchedules(doctorId, doctorName, scheduleDate, null, page, size);
+    }
+
+    @Override
+    public Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, Integer status, int page, int size) {
         LambdaQueryWrapper<Schedule> qw = new LambdaQueryWrapper<>();
         if (doctorId != null) {
             qw.eq(Schedule::getDoctorId, doctorId);
@@ -300,6 +309,9 @@ public class AdminServiceImpl implements AdminService {
         }
         if (scheduleDate != null) {
             qw.eq(Schedule::getScheduleDate, scheduleDate);
+        }
+        if (status != null) {
+            qw.eq(Schedule::getStatus, status);
         }
         qw.orderByAsc(Schedule::getScheduleDate)
                 .orderByAsc(Schedule::getPeriod)
@@ -388,89 +400,20 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
+    public ScheduleImpactVO getScheduleImpact(Long id) {
+        return scheduleManagementService.getSuspendImpact(id, null);
+    }
+
+    @Override
     @Transactional
-    public void updateSchedule(Long id, AdminScheduleRequest req) {
-        Schedule before = scheduleMapper.selectById(id);
-        if (before == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "排班记录不存在");
-        }
-        if (req == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "修改内容不能为空");
-        }
-
-        Long targetDoctorId = req.getDoctorId() != null ? req.getDoctorId() : before.getDoctorId();
-        LocalDate targetDate = req.getScheduleDate() != null ? req.getScheduleDate() : before.getScheduleDate();
-        String targetPeriod = req.getPeriod() != null ? req.getPeriod() : before.getPeriod();
-        if (!PeriodEnum.isValid(targetPeriod)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "排班时段仅支持 AM 或 PM");
-        }
-        if (!Objects.equals(targetDoctorId, before.getDoctorId())) {
-            if (doctorMapper.selectById(targetDoctorId) == null) {
-                throw new BusinessException(ErrorCode.DOCTOR_NOT_FOUND);
-            }
-        }
-
-        int reserved = before.getReservedCount() == null ? 0 : before.getReservedCount();
-        Integer targetMaxPatients = req.getMaxPatients();
-        if (targetMaxPatients != null) {
-            if (targetMaxPatients < 1 || targetMaxPatients > 500) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "最大接诊人数需在 1~500 之间");
-            }
-            if (targetMaxPatients < reserved) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "最大接诊人数不能小于当前已预约人数（" + reserved + "）");
-            }
-        }
-
-        boolean keyChanged = !Objects.equals(targetDoctorId, before.getDoctorId())
-                || !Objects.equals(targetDate, before.getScheduleDate())
-                || !Objects.equals(targetPeriod, before.getPeriod());
-        if (keyChanged) {
-            Long dup = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()
-                    .eq(Schedule::getDoctorId, targetDoctorId)
-                    .eq(Schedule::getScheduleDate, targetDate)
-                    .eq(Schedule::getPeriod, targetPeriod)
-                    .ne(Schedule::getId, id));
-            if (dup != null && dup > 0) {
-                throw new BusinessException(ErrorCode.CONFLICT, "目标医生在该日期时段已存在排班");
-            }
-        }
-
-        // 仅允许更新白名单字段，严禁客户端直接篡改 reservedCount
-        Schedule updated = new Schedule();
-        updated.setId(id);
-        updated.setDoctorId(targetDoctorId);
-        updated.setScheduleDate(targetDate);
-        updated.setPeriod(targetPeriod);
-        if (targetMaxPatients != null) {
-            updated.setMaxPatients(targetMaxPatients);
-        }
-        if (req.getStatus() != null) {
-            updated.setStatus(req.getStatus());
-        }
-        scheduleMapper.updateById(updated);
-
-        List<Schedule> affected = new ArrayList<>(2);
-        affected.add(before);
-        affected.add(updated);
-        scheduleCacheService.evictBatch(affected);
-        appointmentStockService.syncAfterCommit(id);
+    public ScheduleUpdateResultVO updateSchedule(Long id, AdminScheduleRequest req) {
+        return scheduleManagementService.updateSchedule(id, req, null, true);
     }
 
     @Override
     @Transactional
     public void deleteSchedule(Long id) {
-        Schedule schedule = scheduleMapper.selectById(id);
-        if (schedule == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "排班记录不存在");
-        }
-        if (hasActiveAppointments(schedule)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "该排班存在有效预约记录，无法删除");
-        }
-        if (!detachCancelledAndDeleteSchedule(id)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "该排班存在有效预约记录，无法删除");
-        }
-        scheduleCacheService.evict(schedule.getDoctorId(), schedule.getScheduleDate());
-        appointmentStockService.evictAfterCommit(id);
+        scheduleManagementService.deleteSchedule(id, null);
     }
 
     @Override
