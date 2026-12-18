@@ -9,7 +9,9 @@ import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AppointmentProperties;
 import com.example.smart_medical_system.dto.AppointmentConfigVO;
 import com.example.smart_medical_system.dto.AppointmentCreateRequest;
+import com.example.smart_medical_system.dto.AppointmentVO;
 import com.example.smart_medical_system.entity.Appointment;
+import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Schedule;
@@ -663,5 +665,73 @@ class AppointmentServiceImplTest {
         verify(scheduleCacheService).evict(7L, date);
         verify(delayQueueService).remove(106L);
         verify(realtimeNotificationService).notifyDoctorAppointmentCancelled(paid);
+    }
+
+    @Test
+    void listByPatientWithDetail_filtersByDoctorDeptAndDateRange() {
+        Doctor doc = new Doctor();
+        doc.setId(7L);
+        doc.setName("高峰");
+        doc.setTitle("主任医师");
+        doc.setDeptId(3L);
+        doc.setAvatar("/uploads/doc7.png");
+
+        Department dept = new Department();
+        dept.setId(3L);
+        dept.setName("呼吸内科");
+
+        Appointment appt = new Appointment();
+        appt.setId(46L);
+        appt.setPatientId(9L);
+        appt.setDoctorId(7L);
+        appt.setAppointmentDate(LocalDate.of(2026, 12, 19));
+        appt.setPeriod("AM");
+        appt.setStatus("PAID");
+        appt.setFee(BigDecimal.ZERO);
+
+        Page<Appointment> apptPage = new Page<>(1, 8, 1);
+        apptPage.setRecords(List.of(appt));
+
+        when(doctorMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(doc));
+        when(appointmentMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(apptPage);
+        when(doctorMapper.selectBatchIds(List.of(7L))).thenReturn(List.of(doc));
+        when(departmentCacheService.getAllDepartments()).thenReturn(List.of(dept));
+
+        Page<AppointmentVO> res = appointmentService.listByPatientWithDetail(
+                9L, "PAID", "高峰 医生", 3L,
+                LocalDate.of(2026, 12, 18), LocalDate.of(2026, 12, 20), 1, 8);
+
+        assertEquals(1, res.getTotal());
+        assertEquals(1, res.getRecords().size());
+        AppointmentVO vo = res.getRecords().get(0);
+        assertEquals(46L, vo.getId());
+        assertEquals("高峰", vo.getDoctorName());
+        assertEquals("主任医师", vo.getDoctorTitle());
+        assertEquals("呼吸内科", vo.getDepartmentName());
+        verify(doctorMapper).selectList(any(LambdaQueryWrapper.class));
+        verify(appointmentMapper).selectPage(any(Page.class), any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void listByPatientWithDetail_returnsEmptyPageImmediatelyWhenNoDoctorMatchesFilter() {
+        when(doctorMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+
+        Page<AppointmentVO> res = appointmentService.listByPatientWithDetail(
+                9L, null, "不存在医生", 3L, null, null, 1, 8);
+
+        assertEquals(0, res.getTotal());
+        assertTrue(res.getRecords().isEmpty());
+        verify(appointmentMapper, never()).selectPage(any(Page.class), any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void listByPatient_rejectsInvalidDateRange() {
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                appointmentService.listByPatient(
+                        9L, null, null, null,
+                        LocalDate.of(2026, 12, 25), LocalDate.of(2026, 12, 18), 1, 8));
+        assertEquals(ErrorCode.BAD_REQUEST.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("开始日期不能晚于结束日期"));
+        verify(appointmentMapper, never()).selectPage(any(Page.class), any(LambdaQueryWrapper.class));
     }
 }

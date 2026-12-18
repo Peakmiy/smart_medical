@@ -8,7 +8,10 @@ import com.example.smart_medical_system.dto.AppointmentPayRequest;
 import com.example.smart_medical_system.service.AppointmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
 
 @RestController
 @RequiredArgsConstructor
@@ -27,9 +30,14 @@ public class AppointmentController {
 
     @GetMapping("/api/appointments")
     public Result<?> listMine(@RequestParam(required = false) String status,
+                               @RequestParam(required = false) String doctorName,
+                               @RequestParam(required = false) Long deptId,
+                               @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+                               @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
                                @RequestParam(defaultValue = "1") int page,
                                @RequestParam(defaultValue = "3") int size) {
-        return Result.ok(appointmentService.listByPatientWithDetail(AuthContext.getCurrentUserId(), status, page, size));
+        return Result.ok(appointmentService.listByPatientWithDetail(
+                AuthContext.getCurrentUserId(), status, doctorName, deptId, startDate, endDate, page, size));
     }
 
     @GetMapping("/api/appointments/{id}")

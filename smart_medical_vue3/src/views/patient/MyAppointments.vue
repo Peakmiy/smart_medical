@@ -3,65 +3,154 @@
     <div class="sm-page-head">
       <div>
         <h1>我的预约</h1>
-        <p>管理您的门诊挂号记录，在线支付并进入实时问诊</p>
+        <p>管理您的门诊挂号记录，支持按医生、科室与就诊时间快速查询</p>
       </div>
       <el-button type="primary" size="large" :icon="Plus" @click="router.push('/patient/departments')">
         新增预约挂号
       </el-button>
     </div>
 
-    <div class="tabs-bar sm-surface-card">
-      <el-tabs v-model="activeTab" class="appoint-tabs" @tab-change="onTabChange">
-        <el-tab-pane label="全部预约" name="all" />
-        <el-tab-pane label="待支付" name="unpaid" />
-        <el-tab-pane label="已支付 / 就诊" name="paid" />
-      </el-tabs>
+    <!-- 统一状态切换 + 多条件查询工具栏 -->
+    <div class="toolbar-card sm-surface-card">
+      <div class="toolbar-tabs-row">
+        <el-tabs v-model="activeTab" class="appoint-tabs" @tab-change="onTabChange">
+          <el-tab-pane label="全部" name="all" />
+          <el-tab-pane label="待支付" name="UNPAID" />
+          <el-tab-pane label="已支付" name="PAID" />
+          <el-tab-pane label="就诊中" name="IN_PROGRESS" />
+          <el-tab-pane label="已完成" name="COMPLETED" />
+          <el-tab-pane label="已取消" name="CANCELLED" />
+        </el-tabs>
+
+        <div class="toolbar-summary">
+          <span v-if="hasActiveFilters" class="filter-active-pill">
+            已启用 {{ activeFilterCount }} 项筛选
+          </span>
+          <span class="total-badge">共 <strong>{{ total }}</strong> 条预约</span>
+        </div>
+      </div>
+
+      <div class="toolbar-filter-row">
+        <el-input
+          v-model="filters.doctorName"
+          placeholder="搜索医生姓名"
+          clearable
+          :prefix-icon="Search"
+          class="filter-item filter-doctor"
+          @keyup.enter="handleSearch"
+          @clear="handleSearch"
+        />
+
+        <el-select
+          v-model="filters.deptId"
+          placeholder="全部科室"
+          filterable
+          clearable
+          class="filter-item filter-dept"
+          @change="handleSearch"
+        >
+          <el-option
+            v-for="dept in departments"
+            :key="dept.id"
+            :label="dept.name"
+            :value="dept.id"
+          />
+        </el-select>
+
+        <el-date-picker
+          v-model="filters.dateRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="就诊开始日期"
+          end-placeholder="就诊结束日期"
+          :shortcuts="dateShortcuts"
+          clearable
+          class="filter-item filter-date"
+          @change="handleSearch"
+        />
+
+        <div class="filter-actions">
+          <el-button type="primary" :icon="Search" @click="handleSearch">
+            查询
+          </el-button>
+          <el-button
+            plain
+            :icon="RefreshRight"
+            :disabled="!hasActiveFilters"
+            @click="handleReset"
+          >
+            重置
+          </el-button>
+        </div>
+      </div>
     </div>
 
-    <div v-if="loading" class="skeleton-box">
-      <el-skeleton :rows="4" animated />
+    <!-- 骨架屏 -->
+    <div v-if="loading" class="skeleton-list">
+      <div v-for="idx in 3" :key="idx" class="skeleton-card sm-surface-card">
+        <el-skeleton :rows="2" animated />
+      </div>
     </div>
 
-    <div v-else-if="list.length" class="appoint-grid">
-      <div v-for="a in list" :key="a.id" class="appoint-card sm-surface-card">
-          <div class="card-top">
-            <div class="card-id">
-              <span class="id-label">预约单</span>
-              <strong>#{{ a.id }}</strong>
+    <!-- 横向通栏就医票据列表 -->
+    <div v-else-if="list.length" class="appoint-list">
+      <article
+        v-for="a in list"
+        :key="a.id"
+        class="ticket-card sm-surface-card"
+        :class="ticketStatusClass(a.status)"
+      >
+        <!-- 左侧：就诊日期与时段票根 -->
+        <div class="ticket-date-stub">
+          <div class="stub-year-row">
+            <span>{{ formatYear(a.appointmentDate) }}</span>
+            <span v-if="isTodayDate(a.appointmentDate)" class="today-pill">今天</span>
+            <span v-else class="stub-weekday">{{ formatWeekday(a.appointmentDate) }}</span>
+          </div>
+          <div class="stub-month-day">{{ formatMonthDay(a.appointmentDate) }}</div>
+          <div class="stub-period-wrap">
+            <span class="stub-period">{{ formatPeriodLabel(a.period) }}</span>
+            <span class="stub-period-range">{{ getPeriodTimeRange(a.period) }}</span>
+          </div>
+        </div>
+
+        <!-- 中间：医生、科室、单号与紧凑财务摘要 -->
+        <div class="ticket-main">
+          <div class="ticket-header">
+            <div class="doc-block">
+              <UserAvatar
+                :src="a.doctorAvatar"
+                :text="(a.doctorName || '医').charAt(0)"
+                :size="44"
+                shape="rounded"
+                :radius="12"
+                class="doc-avatar"
+              />
+              <div class="doc-info">
+                <div class="doc-name-line">
+                  <span class="doc-name">{{ formatDoctorName(a.doctorName) }}</span>
+                  <span v-if="a.doctorTitle" class="doc-title-tag">{{ a.doctorTitle }}</span>
+                  <span v-if="a.departmentName" class="dept-chip">{{ a.departmentName }}</span>
+                </div>
+                <div class="order-sub-line">
+                  <span class="order-no">预约单 #{{ a.id }}</span>
+                  <span class="sub-dot">·</span>
+                  <span class="fee-tag" :class="{ free: isFreeFee(a.fee) }">
+                    {{ formatFeeLabel(a.fee) }}
+                  </span>
+                </div>
+              </div>
             </div>
-            <div class="card-top-right">
-              <span class="fee-tag" :class="{ free: isFreeFee(a.fee) }">
-                {{ formatFeeLabel(a.fee) }}
-              </span>
+
+            <div class="ticket-status-wrap">
               <span class="sm-badge" :class="statusClass(a.status)">
                 {{ statusText(a.status) }}
               </span>
             </div>
           </div>
 
-        <div class="card-body">
-          <div class="doc-row">
-            <UserAvatar
-              :src="a.doctorAvatar"
-              :text="(a.doctorName || '医').charAt(0)"
-              :size="46"
-              shape="rounded"
-              :radius="13"
-              class="doc-avatar"
-            />
-            <div class="doc-info">
-              <div class="doc-name">
-                {{ formatDoctorName(a.doctorName) }}
-                <span v-if="a.departmentName" class="dept-chip">{{ a.departmentName }}</span>
-              </div>
-              <div class="time-row">
-                <el-icon><Calendar /></el-icon>
-                <span>{{ a.appointmentDate }}</span>
-                <span class="period-text">{{ formatPeriod(a.period) }}</span>
-              </div>
-            </div>
-          </div>
-
+          <!-- 待支付倒计时 -->
           <div
             v-if="a.status === 'UNPAID' && getRemainingSeconds(a) !== null"
             class="countdown-banner"
@@ -76,95 +165,144 @@
             </span>
           </div>
 
-          <div v-if="a.payTime || a.refundStatus === 'REFUNDED'" class="payment-meta">
-            <div v-if="a.payMethod || a.payMethodLabel" class="payment-meta-row">
-              <span class="meta-label">支付方式</span>
-              <span class="meta-val">{{ formatPayMethodLabel(a.payMethod, a.payMethodLabel) }}</span>
-            </div>
-            <div v-if="a.payTradeNo" class="payment-meta-row">
-              <span class="meta-label">交易流水</span>
-              <span class="meta-val mono">{{ a.payTradeNo }}</span>
-            </div>
-            <div v-if="a.refundStatus === 'REFUNDED'" class="refund-banner">
-              <span>已原路退款 {{ formatMoney(a.fee) }}</span>
-              <span v-if="a.refundTime" class="refund-time">{{ formatDateTime(a.refundTime) }}</span>
-            </div>
+          <!-- 紧凑单行凭证/时间摘要条 -->
+          <div class="ticket-meta-strip">
+            <template v-if="a.payTime || a.refundStatus === 'REFUNDED'">
+              <span v-if="a.payMethod || a.payMethodLabel" class="meta-chip">
+                <span class="meta-label">支付方式</span>
+                <span class="meta-val">{{ formatPayMethodLabel(a.payMethod, a.payMethodLabel) }}</span>
+              </span>
+              <span v-if="a.payTradeNo" class="meta-chip">
+                <span class="meta-label">流水号</span>
+                <span class="meta-val mono">{{ a.payTradeNo }}</span>
+              </span>
+              <span v-if="a.refundStatus === 'REFUNDED'" class="meta-refund-pill">
+                已原路退款 {{ formatMoney(a.fee) }}
+                <span v-if="a.refundTime" class="meta-refund-time">（{{ formatDateTime(a.refundTime) }}）</span>
+              </span>
+            </template>
+            <template v-else>
+              <span class="meta-chip">
+                <span class="meta-label">下单时间</span>
+                <span class="meta-val">{{ formatDateTime(a.createTime) || '-' }}</span>
+              </span>
+              <span class="meta-chip">
+                <span class="meta-label">就诊日期</span>
+                <span class="meta-val">{{ a.appointmentDate }} {{ formatPeriodLabel(a.period) }}</span>
+              </span>
+            </template>
           </div>
         </div>
 
-        <div class="card-actions">
-          <el-button
-            v-if="a.status === 'UNPAID'"
-            plain
-            type="danger"
-            size="small"
-            @click="doCancel(a)"
-          >
-            取消预约
-          </el-button>
-          <el-button
-            v-if="a.status === 'UNPAID'"
-            type="primary"
-            size="small"
-            :disabled="isOrderExpired(a)"
-            @click="openCashier(a)"
-          >
-            {{ isOrderExpired(a) ? '已超时' : `立即支付 ${formatMoney(a.fee)}` }}
-          </el-button>
-          <el-button
-            v-if="a.status === 'PAID'"
-            plain
-            type="danger"
-            size="small"
-            @click="doCancel(a)"
-          >
-            {{ isFreeFee(a.fee) ? '取消预约' : '取消并退款' }}
-          </el-button>
-          <el-button
-            v-if="a.status === 'PAID'"
-            size="small"
-            disabled
-          >
-            等待医生接诊
-          </el-button>
-          <el-button
-            v-if="a.status === 'IN_PROGRESS'"
-            type="primary"
-            size="small"
-            :icon="ChatDotRound"
-            @click="router.push('/patient/consultation/' + a.id)"
-          >
-            进入在线问诊
-          </el-button>
-          <el-button
-            v-if="a.status === 'COMPLETED'"
-            type="primary"
-            plain
-            size="small"
-            :icon="Document"
-            @click="router.push('/patient/record/' + a.id)"
-          >
-            查看病历与处方
-          </el-button>
+        <!-- 右侧：固定操作区 -->
+        <div class="ticket-actions">
+          <template v-if="a.status === 'UNPAID'">
+            <el-button
+              type="primary"
+              size="small"
+              class="action-btn-primary"
+              :disabled="isOrderExpired(a)"
+              @click="openCashier(a)"
+            >
+              {{ isOrderExpired(a) ? '已超时' : `立即支付 ${formatMoney(a.fee)}` }}
+            </el-button>
+            <el-button
+              plain
+              type="danger"
+              size="small"
+              class="action-btn-secondary"
+              @click="doCancel(a)"
+            >
+              取消预约
+            </el-button>
+          </template>
+
+          <template v-else-if="a.status === 'PAID'">
+            <div class="action-status-hint is-waiting">
+              <span class="status-dot" />
+              <span>等待医生接诊</span>
+            </div>
+            <el-button
+              plain
+              type="danger"
+              size="small"
+              class="action-btn-secondary"
+              @click="doCancel(a)"
+            >
+              {{ isFreeFee(a.fee) ? '取消预约' : '取消并退款' }}
+            </el-button>
+          </template>
+
+          <template v-else-if="a.status === 'IN_PROGRESS'">
+            <el-button
+              type="primary"
+              size="small"
+              class="action-btn-primary"
+              :icon="ChatDotRound"
+              @click="router.push('/patient/consultation/' + a.id)"
+            >
+              进入在线问诊
+            </el-button>
+          </template>
+
+          <template v-else-if="a.status === 'COMPLETED'">
+            <el-button
+              type="primary"
+              plain
+              size="small"
+              class="action-btn-primary"
+              :icon="Document"
+              @click="router.push('/patient/record/' + a.id)"
+            >
+              查看病历与处方
+            </el-button>
+          </template>
+
+          <template v-else-if="a.status === 'CANCELLED'">
+            <div class="cancelled-note">
+              <span
+                class="cancelled-title"
+                :class="{ refunded: a.refundStatus === 'REFUNDED' }"
+              >
+                <el-icon v-if="a.refundStatus === 'REFUNDED'"><CircleCheck /></el-icon>
+                {{ a.refundStatus === 'REFUNDED' ? '已取消 · 已退款' : '预约已取消' }}
+              </span>
+              <span class="cancelled-sub">
+                {{ a.refundTime ? formatDateTime(a.refundTime) : '号源已释放' }}
+              </span>
+            </div>
+          </template>
         </div>
-      </div>
+      </article>
     </div>
 
+    <!-- 空状态 -->
     <div v-else class="empty-box sm-surface-card">
-      <el-empty description="暂无符合条件的预约记录">
-        <el-button type="primary" @click="router.push('/patient/departments')">去预约挂号</el-button>
+      <el-empty :description="emptyDescription">
+        <div class="empty-actions">
+          <el-button v-if="hasActiveFilters" plain @click="handleReset">
+            清空筛选条件
+          </el-button>
+          <el-button v-else-if="activeTab !== 'all'" plain @click="resetToAll">
+            查看全部预约
+          </el-button>
+          <el-button type="primary" @click="router.push('/patient/departments')">
+            去预约挂号
+          </el-button>
+        </div>
       </el-empty>
     </div>
 
+    <!-- 分页 -->
     <div v-if="total > 0" class="pagination-wrap">
       <el-pagination
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
-        :page-sizes="[6, 12, 20]"
+        :page-sizes="[8, 12, 20]"
         :total="total"
         background
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="load()"
+        @size-change="handlePageSizeChange"
         @current-change="load()"
       />
     </div>
@@ -180,31 +318,107 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Calendar, ChatDotRound, Document, Clock } from '@element-plus/icons-vue'
+import {
+  Plus,
+  Search,
+  RefreshRight,
+  ChatDotRound,
+  Document,
+  Clock,
+  CircleCheck
+} from '@element-plus/icons-vue'
 import { showApiError } from '@/api'
-import { patientApi } from '@/api/patient'
+import { patientApi, type PatientAppointmentQueryParams } from '@/api/patient'
 import UserAvatar from '@/components/UserAvatar.vue'
 import PaymentCashierDialog from '@/components/PaymentCashierDialog.vue'
 import { subscribeNotifications } from '@/utils/notificationSocket'
 import { formatFeeLabel, formatMoney, formatPayMethodLabel, isFreeFee } from '@/utils/payment'
+import {
+  formatMonthDay,
+  formatPeriodLabel,
+  formatWeekday,
+  getLocalTodayStr,
+  getPeriodTimeRange
+} from '@/utils/scheduleCalendar'
+
+interface DepartmentOption {
+  id: number
+  name: string
+}
 
 const router = useRouter()
+const todayStr = getLocalTodayStr()
+
 const activeTab = ref('all')
+const departments = ref<DepartmentOption[]>([])
+const filters = reactive<{
+  doctorName: string
+  deptId: number | undefined
+  dateRange: [string, string] | null
+}>({
+  doctorName: '',
+  deptId: undefined,
+  dateRange: null
+})
+
 const list = ref<any[]>([])
 const currentPage = ref(1)
-const pageSize = ref(6)
+const pageSize = ref(8)
 const total = ref(0)
 const loading = ref(false)
 const nowMs = ref(Date.now())
 const unpaidTimeoutMinutes = ref(15)
 const cashierVisible = ref(false)
 const cashierAppointment = ref<any | null>(null)
+
+let latestRequestId = 0
 let countdownTimer: number | null = null
 let expiredRefreshTimer: number | null = null
 const refreshedExpiredIds = new Set<number>()
+
+function makeOffsetDate(offsetDays: number): Date {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() + offsetDays)
+  return d
+}
+
+const dateShortcuts = [
+  {
+    text: '今天',
+    value: () => {
+      const today = makeOffsetDate(0)
+      return [today, today]
+    }
+  },
+  {
+    text: '未来 7 天',
+    value: () => [makeOffsetDate(0), makeOffsetDate(6)]
+  },
+  {
+    text: '近 30 天',
+    value: () => [makeOffsetDate(-29), makeOffsetDate(0)]
+  }
+]
+
+const activeFilterCount = computed(() => {
+  let count = 0
+  if (filters.doctorName.trim()) count += 1
+  if (filters.deptId !== undefined && filters.deptId !== null) count += 1
+  if (Array.isArray(filters.dateRange) && filters.dateRange.length === 2) count += 1
+  return count
+})
+
+const hasActiveFilters = computed(() => activeFilterCount.value > 0)
+
+const emptyDescription = computed(() => {
+  if (hasActiveFilters.value) return '未找到符合查询条件的预约单'
+  if (activeTab.value !== 'all') return `暂无“${statusText(activeTab.value)}”状态的预约记录`
+  return '暂无预约记录'
+})
 
 function statusText(status: string) {
   const map: Record<string, string> = {
@@ -224,18 +438,29 @@ function statusClass(status: string) {
   return 'sm-badge-muted'
 }
 
+function ticketStatusClass(status?: string) {
+  if (!status) return ''
+  return `is-${String(status).toLowerCase()}`
+}
+
+function formatYear(dateStr?: string | null) {
+  if (!dateStr) return ''
+  return String(dateStr).slice(0, 4)
+}
+
+function isTodayDate(dateStr?: string | null) {
+  return Boolean(dateStr && String(dateStr) === todayStr)
+}
+
 function formatDoctorName(name?: string | null) {
   if (!name) return '接诊医生'
   const trimmed = String(name).trim()
   return trimmed.endsWith('医生') ? trimmed : `${trimmed} 医生`
 }
 
-function formatPeriod(period?: string) {
-  if (!period) return ''
-  const p = String(period).toUpperCase()
-  if (p === 'AM' || p === 'MORNING') return '上午'
-  if (p === 'PM' || p === 'AFTERNOON') return '下午'
-  return period
+function formatDateTime(raw?: string | null) {
+  if (!raw) return ''
+  return String(raw).replace('T', ' ').slice(0, 16)
 }
 
 function parseExpireMs(a: any): number | null {
@@ -306,26 +531,63 @@ function syncCountdownTimer() {
   }
 }
 
+function buildQueryParams(): PatientAppointmentQueryParams {
+  const params: PatientAppointmentQueryParams = {
+    page: currentPage.value,
+    size: pageSize.value
+  }
+  if (activeTab.value !== 'all') {
+    params.status = activeTab.value
+  }
+  const doctorName = filters.doctorName.trim()
+  if (doctorName) {
+    params.doctorName = doctorName
+  }
+  if (filters.deptId !== undefined && filters.deptId !== null) {
+    params.deptId = filters.deptId
+  }
+  if (Array.isArray(filters.dateRange) && filters.dateRange.length === 2) {
+    params.startDate = filters.dateRange[0]
+    params.endDate = filters.dateRange[1]
+  }
+  return params
+}
+
 async function load(silent = false) {
+  const requestId = ++latestRequestId
   if (!silent) loading.value = true
   try {
-    let s = ''
-    if (activeTab.value === 'unpaid') s = 'UNPAID'
-    else if (activeTab.value === 'paid') s = 'PAID,IN_PROGRESS,COMPLETED'
-    const r = await patientApi.getAppointments({
-      status: s,
-      page: currentPage.value,
-      size: pageSize.value
-    })
+    const r = await patientApi.getAppointments(buildQueryParams())
+    if (requestId !== latestRequestId) return
     list.value = r.data?.records || []
     total.value = r.data?.total || 0
     nowMs.value = Date.now()
     syncCountdownTimer()
   } catch (e: any) {
+    if (requestId !== latestRequestId) return
     if (!silent) showApiError(e, '预约列表加载失败')
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && requestId === latestRequestId) loading.value = false
   }
+}
+
+function handleSearch() {
+  currentPage.value = 1
+  load()
+}
+
+function handleReset() {
+  filters.doctorName = ''
+  filters.deptId = undefined
+  filters.dateRange = null
+  currentPage.value = 1
+  load()
+}
+
+function resetToAll() {
+  activeTab.value = 'all'
+  currentPage.value = 1
+  load()
 }
 
 function onTabChange() {
@@ -333,9 +595,9 @@ function onTabChange() {
   load()
 }
 
-function formatDateTime(raw?: string | null) {
-  if (!raw) return ''
-  return String(raw).replace('T', ' ').slice(0, 16)
+function handlePageSizeChange() {
+  currentPage.value = 1
+  load()
 }
 
 function openCashier(appt: any) {
@@ -386,8 +648,18 @@ async function loadAppointmentConfig() {
   }
 }
 
+async function loadDepartments() {
+  try {
+    const res = await patientApi.getDepartments()
+    departments.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    departments.value = []
+  }
+}
+
 onMounted(() => {
   loadAppointmentConfig()
+  loadDepartments()
   load()
   unsubscribe = subscribeNotifications('PATIENT', evt => {
     if (
@@ -414,168 +686,312 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.tabs-bar {
-  padding: 6px 22px 0;
+/* ---------- 顶部统一工具栏 ---------- */
+.toolbar-card {
+  padding: 6px 22px 18px;
   margin-bottom: 20px;
+}
+
+.toolbar-tabs-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--sm-border-light);
+}
+
+.appoint-tabs {
+  flex: 1;
+  min-width: 0;
 }
 
 .appoint-tabs :deep(.el-tabs__header) {
   margin-bottom: 0;
 }
 
-.skeleton-box,
-.empty-box {
-  background: #fff;
-  padding: 36px 24px;
-  border-radius: var(--sm-radius-lg);
+.appoint-tabs :deep(.el-tabs__nav-wrap::after) {
+  display: none;
 }
 
-.appoint-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 18px;
-}
-
-.appoint-card {
-  padding: 20px 22px;
+.toolbar-summary {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.appoint-card:hover {
-  box-shadow: var(--sm-shadow);
-  border-color: rgba(10, 79, 92, 0.25);
-}
-
-.card-top {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--sm-border-light);
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 6px 0;
 }
 
-.card-top-right {
+.filter-active-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sm-primary);
+  background: var(--sm-sky);
+  border: 1px solid rgba(10, 79, 92, 0.16);
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+
+.total-badge {
+  font-size: 13px;
+  color: var(--sm-text-muted);
+  white-space: nowrap;
+}
+
+.total-badge strong {
+  color: var(--sm-text);
+  font-weight: 700;
+  margin: 0 2px;
+}
+
+.toolbar-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 16px;
+}
+
+.filter-doctor {
+  width: 210px;
+}
+
+.filter-dept {
+  width: 190px;
+}
+
+.filter-date {
+  width: 286px !important;
+}
+
+.filter-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
-.fee-tag {
-  font-size: 13px;
-  font-weight: 700;
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-family: var(--sm-font-mono, monospace);
-}
-
-.fee-tag.free {
-  color: #047857;
-  background: #ecfdf5;
-  border-color: rgba(16, 185, 129, 0.28);
-}
-
-.payment-meta {
-  margin-top: 12px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: var(--sm-surface-muted);
-  border: 1px solid var(--sm-border-light);
+/* ---------- 骨架屏与空状态 ---------- */
+.skeleton-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-}
-
-.payment-meta-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-
-.meta-label {
-  color: var(--sm-text-muted);
-}
-
-.meta-val {
-  color: var(--sm-text);
-  font-weight: 500;
-}
-
-.meta-val.mono {
-  font-family: var(--sm-font-mono, monospace);
-  font-size: 12px;
-}
-
-.refund-banner {
-  margin-top: 2px;
-  padding-top: 5px;
-  border-top: 1px dashed var(--sm-border);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: #047857;
-  font-weight: 600;
-}
-
-.refund-time {
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--sm-text-muted);
-}
-
-.card-id {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  color: var(--sm-text);
-}
-
-.id-label {
-  font-size: 12px;
-  color: var(--sm-text-muted);
-}
-
-.doc-row {
-  display: flex;
-  align-items: center;
   gap: 14px;
 }
 
-.doc-avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: var(--sm-sky);
-  color: var(--sm-primary);
-  font-size: 18px;
-  font-weight: 700;
+.skeleton-card {
+  padding: 22px 24px;
+}
+
+.empty-box {
+  padding: 40px 24px;
+}
+
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 横向通栏就医票据列表 ---------- */
+.appoint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ticket-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  padding: 0;
+}
+
+.ticket-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--sm-primary);
+}
+
+.ticket-card.is-unpaid::before {
+  background: var(--sm-warning);
+}
+
+.ticket-card.is-in_progress::before {
+  background: var(--sm-accent);
+}
+
+.ticket-card.is-completed::before {
+  background: var(--sm-success);
+}
+
+.ticket-card.is-cancelled::before {
+  background: #cbd5e1;
+}
+
+.ticket-card:hover {
+  box-shadow: var(--sm-shadow);
+  border-color: rgba(10, 79, 92, 0.24);
+}
+
+.ticket-card.is-cancelled {
+  background: #fcfdfe;
+}
+
+/* 左侧票根区 */
+.ticket-date-stub {
+  width: 158px;
+  flex-shrink: 0;
+  padding: 18px 18px 18px 22px;
+  background: linear-gradient(180deg, #f3fafc 0%, #f8fbfc 100%);
+  border-right: 1px dashed var(--sm-border);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ticket-card.is-unpaid .ticket-date-stub {
+  background: linear-gradient(180deg, #fffdf5 0%, #fffbeb 100%);
+}
+
+.ticket-card.is-cancelled .ticket-date-stub {
+  background: #f8fafc;
+}
+
+.stub-year-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--sm-text-muted);
+  font-family: var(--sm-font-mono);
+}
+
+.stub-weekday {
+  font-family: var(--sm-font-body);
+  color: var(--sm-text-secondary);
+  font-weight: 500;
+}
+
+.today-pill {
+  font-family: var(--sm-font-body);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sm-primary);
+  color: #fff;
+}
+
+.stub-month-day {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--sm-text);
+  line-height: 1.2;
+  letter-spacing: -0.3px;
+}
+
+.ticket-card.is-cancelled .stub-month-day {
+  color: var(--sm-text-secondary);
+}
+
+.stub-period-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.stub-period {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--sm-primary);
+  border: 1px solid rgba(10, 79, 92, 0.16);
+}
+
+.ticket-card.is-cancelled .stub-period {
+  color: var(--sm-text-muted);
+  border-color: var(--sm-border);
+}
+
+.stub-period-range {
+  font-size: 11px;
+  color: var(--sm-text-muted);
+  font-family: var(--sm-font-mono);
+  white-space: nowrap;
+}
+
+/* 中间主体信息区 */
+.ticket-main {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
   justify-content: center;
+  gap: 11px;
+}
+
+.ticket-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.doc-block {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+
+.doc-avatar {
+  background: var(--sm-sky);
+  color: var(--sm-primary);
+  font-size: 17px;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
 .doc-info {
-  flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.doc-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .doc-name {
   font-size: 16px;
   font-weight: 700;
   color: var(--sm-text);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
+  line-height: 1.25;
+}
+
+.doc-title-tag {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 1px 8px;
+  border-radius: 6px;
+  color: var(--sm-text-secondary);
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border);
 }
 
 .dept-chip {
@@ -587,30 +1003,52 @@ onBeforeUnmount(() => {
   color: var(--sm-primary);
 }
 
-.time-row {
+.order-sub-line {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  color: var(--sm-text-secondary);
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--sm-text-muted);
 }
 
-.period-text {
-  padding: 1px 8px;
-  border-radius: 6px;
-  background: var(--sm-surface-muted);
-  border: 1px solid var(--sm-border-light);
-  font-size: 12px;
-  color: var(--sm-primary);
+.order-no {
+  font-family: var(--sm-font-mono);
+  color: var(--sm-text-secondary);
   font-weight: 500;
 }
 
+.sub-dot {
+  color: var(--sm-border);
+}
+
+.fee-tag {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.fee-tag.free {
+  color: #047857;
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.ticket-status-wrap {
+  flex-shrink: 0;
+}
+
+/* 倒计时横条 */
 .countdown-banner {
-  margin-top: 12px;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 7px 11px;
   border-radius: 8px;
   font-size: 12.5px;
   line-height: 1.4;
@@ -622,40 +1060,221 @@ onBeforeUnmount(() => {
 }
 
 .countdown-banner.is-normal {
-  background: #FFFBEB;
-  color: #B45309;
+  background: #fffbeb;
+  color: #b45309;
   border: 1px solid rgba(245, 158, 11, 0.25);
 }
 
 .countdown-banner.is-urgent {
-  background: #FEF2F2;
-  color: #DC2626;
+  background: #fef2f2;
+  color: #dc2626;
   border: 1px solid rgba(239, 68, 68, 0.25);
 }
 
 .countdown-banner.is-expired {
-  background: #F1F5F9;
-  color: #64748B;
-  border: 1px solid #E2E8F0;
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
 }
 
-.card-actions {
+/* 紧凑单行财务与时间摘要条 */
+.ticket-meta-strip {
   display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--sm-border-light);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--sm-surface-muted);
+  border: 1px solid var(--sm-border-light);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.meta-label {
+  color: var(--sm-text-muted);
+  white-space: nowrap;
+}
+
+.meta-val {
+  color: var(--sm-text-secondary);
+  font-weight: 500;
+}
+
+.meta-val.mono {
+  font-family: var(--sm-font-mono, monospace);
+  font-size: 11.5px;
+  color: var(--sm-text);
+  word-break: break-all;
+}
+
+.meta-refund-pill {
+  display: inline-flex;
+  align-items: center;
+  color: #047857;
+  font-weight: 600;
+}
+
+.meta-refund-time {
+  font-weight: 400;
+  color: var(--sm-text-muted);
+  margin-left: 2px;
+}
+
+/* 右侧固定操作区 */
+.ticket-actions {
+  width: 184px;
+  flex-shrink: 0;
+  padding: 18px 20px;
+  border-left: 1px solid var(--sm-border-light);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: 9px;
+  background: rgba(248, 251, 252, 0.5);
+}
+
+.ticket-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.action-btn-primary,
+.action-btn-secondary {
+  width: 100%;
+}
+
+.action-status-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--sm-primary);
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--sm-sky);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sm-accent-deep);
+}
+
+.cancelled-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+}
+
+.cancelled-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sm-text-muted);
+}
+
+.cancelled-title.refunded {
+  color: #047857;
+}
+
+.cancelled-sub {
+  font-size: 11.5px;
+  color: var(--sm-text-muted);
+  font-family: var(--sm-font-mono);
+}
+
+/* ---------- 分页 ---------- */
 .pagination-wrap {
   display: flex;
   justify-content: center;
-  margin-top: 28px;
+  margin-top: 26px;
+}
+
+/* ---------- 响应式适配 ---------- */
+@media (max-width: 960px) {
+  .filter-doctor,
+  .filter-dept,
+  .filter-date {
+    flex: 1 1 200px;
+    width: auto !important;
+  }
+
+  .filter-actions {
+    margin-left: 0;
+  }
 }
 
 @media (max-width: 820px) {
-  .appoint-grid {
-    grid-template-columns: 1fr;
+  .ticket-card {
+    flex-direction: column;
+  }
+
+  .ticket-card::before {
+    width: auto;
+    height: 4px;
+    right: 0;
+    bottom: auto;
+  }
+
+  .ticket-date-stub {
+    width: 100%;
+    padding: 14px 18px 12px;
+    border-right: none;
+    border-bottom: 1px dashed var(--sm-border);
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .stub-year-row {
+    gap: 8px;
+  }
+
+  .stub-month-day {
+    font-size: 17px;
+  }
+
+  .ticket-main {
+    padding: 16px 18px;
+  }
+
+  .ticket-actions {
+    width: 100%;
+    border-left: none;
+    border-top: 1px solid var(--sm-border-light);
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 12px 18px;
+  }
+
+  .action-btn-primary,
+  .action-btn-secondary {
+    width: auto;
+  }
+
+  .cancelled-note {
+    flex-direction: row;
+    width: 100%;
+    justify-content: space-between;
   }
 }
 </style>

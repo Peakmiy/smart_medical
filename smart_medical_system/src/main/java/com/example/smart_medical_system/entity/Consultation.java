@@ -28,9 +28,23 @@ public class Consultation {
     @TableField(exist = false)
     private String patientAvatar;
     @TableField(exist = false)
+    private String doctorName;
+    @TableField(exist = false)
+    private String doctorTitle;
+    @TableField(exist = false)
     private String doctorAvatar;
+    @TableField(exist = false)
+    private String departmentName;
     @TableField(exist = false)
     private java.time.LocalDate appointmentDate;
     @TableField(exist = false)
     private String appointmentPeriod;
+    @TableField(exist = false)
+    private String chiefComplaint;
+    @TableField(exist = false)
+    private String diagnosis;
+    @TableField(exist = false)
+    private Boolean hasMedicalRecord;
+    @TableField(exist = false)
+    private Integer prescriptionCount;
 }

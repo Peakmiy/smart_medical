@@ -344,16 +344,74 @@ public class AppointmentServiceImpl implements AppointmentService {
 
     @Override
     public Page<Appointment> listByPatient(Long patientId, String status, int page, int size) {
+        return listByPatient(patientId, status, null, null, null, null, page, size);
+    }
+
+    @Override
+    public Page<Appointment> listByPatient(Long patientId, String status, String doctorName, Long deptId,
+                                           LocalDate startDate, LocalDate endDate, int page, int size) {
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "开始日期不能晚于结束日期");
+        }
+        String trimmedDoctorName = doctorName == null ? null : doctorName.trim();
+        boolean hasDoctorName = trimmedDoctorName != null && !trimmedDoctorName.isEmpty();
+        List<Long> matchedDoctorIds = null;
+        if (hasDoctorName || deptId != null) {
+            LambdaQueryWrapper<Doctor> doctorQw = new LambdaQueryWrapper<>();
+            if (hasDoctorName) {
+                String strippedName = trimmedDoctorName.endsWith("医生")
+                        ? trimmedDoctorName.substring(0, trimmedDoctorName.length() - 2).trim()
+                        : "";
+                if (!strippedName.isEmpty()) {
+                    doctorQw.and(w -> w.like(Doctor::getName, trimmedDoctorName)
+                            .or()
+                            .like(Doctor::getName, strippedName));
+                } else {
+                    doctorQw.like(Doctor::getName, trimmedDoctorName);
+                }
+            }
+            if (deptId != null) {
+                doctorQw.eq(Doctor::getDeptId, deptId);
+            }
+            List<Doctor> matchedDoctors = doctorMapper.selectList(doctorQw);
+            if (matchedDoctors == null || matchedDoctors.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+            matchedDoctorIds = matchedDoctors.stream()
+                    .map(Doctor::getId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (matchedDoctorIds.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+        }
+
         LambdaQueryWrapper<Appointment> qw = new LambdaQueryWrapper<>();
         qw.eq(Appointment::getPatientId, patientId);
         applyStatusFilter(qw, status);
+        if (matchedDoctorIds != null) {
+            qw.in(Appointment::getDoctorId, matchedDoctorIds);
+        }
+        if (startDate != null) {
+            qw.ge(Appointment::getAppointmentDate, startDate);
+        }
+        if (endDate != null) {
+            qw.le(Appointment::getAppointmentDate, endDate);
+        }
         qw.orderByDesc(Appointment::getCreateTime);
         return appointmentMapper.selectPage(new Page<>(page, size), qw);
     }
 
     @Override
     public Page<AppointmentVO> listByPatientWithDetail(Long patientId, String status, int page, int size) {
-        Page<Appointment> p = listByPatient(patientId, status, page, size);
+        return listByPatientWithDetail(patientId, status, null, null, null, null, page, size);
+    }
+
+    @Override
+    public Page<AppointmentVO> listByPatientWithDetail(Long patientId, String status, String doctorName, Long deptId,
+                                                       LocalDate startDate, LocalDate endDate, int page, int size) {
+        Page<Appointment> p = listByPatient(patientId, status, doctorName, deptId, startDate, endDate, page, size);
         List<Appointment> records = p.getRecords();
         if (records.isEmpty()) {
             return new Page<>(p.getCurrent(), p.getSize(), p.getTotal());

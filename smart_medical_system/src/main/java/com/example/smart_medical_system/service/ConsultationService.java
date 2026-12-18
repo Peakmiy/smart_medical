@@ -10,6 +10,9 @@ public interface ConsultationService {
 
     Page<Consultation> listByPatient(Long patientId, int page, int size);
 
+    Page<Consultation> listByPatient(Long patientId, String status, String keyword, Long deptId,
+                                     LocalDate startDate, LocalDate endDate, int page, int size);
+
     Page<Consultation> listByDoctor(Long doctorId, int page, int size);
 
     Page<Consultation> listByDoctor(Long doctorId, LocalDate appointmentDate, int page, int size);

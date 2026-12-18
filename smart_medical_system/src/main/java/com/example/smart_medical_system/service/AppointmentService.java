@@ -20,7 +20,13 @@ public interface AppointmentService {
 
     Page<Appointment> listByPatient(Long patientId, String status, int page, int size);
 
+    Page<Appointment> listByPatient(Long patientId, String status, String doctorName, Long deptId,
+                                    LocalDate startDate, LocalDate endDate, int page, int size);
+
     Page<AppointmentVO> listByPatientWithDetail(Long patientId, String status, int page, int size);
+
+    Page<AppointmentVO> listByPatientWithDetail(Long patientId, String status, String doctorName, Long deptId,
+                                                LocalDate startDate, LocalDate endDate, int page, int size);
 
     Page<Appointment> listByDoctor(Long doctorId, String status, int page, int size);
 

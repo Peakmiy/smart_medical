@@ -14,6 +14,7 @@ import com.example.smart_medical_system.enums.ConsultationStatus;
 import com.example.smart_medical_system.enums.SenderType;
 import com.example.smart_medical_system.mapper.*;
 import com.example.smart_medical_system.service.ConsultationService;
+import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.websocket.ConsultationWebSocketHandler;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,9 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final AppointmentMapper appointmentMapper;
     private final PatientMapper patientMapper;
     private final DoctorMapper doctorMapper;
+    private final DepartmentCacheService departmentCacheService;
+    private final MedicalRecordMapper medicalRecordMapper;
+    private final PrescriptionMapper prescriptionMapper;
     private final ConsultationWebSocketHandler wsHandler;
     private final RealtimeNotificationService realtimeNotificationService;
     private final TransactionTemplate transactionTemplate;
@@ -50,10 +54,140 @@ public class ConsultationServiceImpl implements ConsultationService {
 
     @Override
     public Page<Consultation> listByPatient(Long patientId, int page, int size) {
-        return consultationMapper.selectPage(new Page<>(page, size),
-                new LambdaQueryWrapper<Consultation>()
-                        .eq(Consultation::getPatientId, patientId)
-                        .orderByDesc(Consultation::getCreateTime));
+        return listByPatient(patientId, null, null, null, null, null, page, size);
+    }
+
+    @Override
+    public Page<Consultation> listByPatient(Long patientId, String status, String keyword, Long deptId,
+                                            LocalDate startDate, LocalDate endDate, int page, int size) {
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "开始日期不能晚于结束日期");
+        }
+
+        List<Long> deptDoctorIds = null;
+        if (deptId != null) {
+            List<Doctor> deptDoctors = doctorMapper.selectList(
+                    new LambdaQueryWrapper<Doctor>()
+                            .select(Doctor::getId)
+                            .eq(Doctor::getDeptId, deptId));
+            if (deptDoctors == null || deptDoctors.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+            deptDoctorIds = deptDoctors.stream()
+                    .map(Doctor::getId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (deptDoctorIds.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+        }
+
+        List<Long> dateAppointmentIds = null;
+        if (startDate != null || endDate != null) {
+            LambdaQueryWrapper<Appointment> apptQw = new LambdaQueryWrapper<Appointment>()
+                    .select(Appointment::getId)
+                    .eq(Appointment::getPatientId, patientId);
+            if (startDate != null) {
+                apptQw.ge(Appointment::getAppointmentDate, startDate);
+            }
+            if (endDate != null) {
+                apptQw.le(Appointment::getAppointmentDate, endDate);
+            }
+            List<Appointment> matchedAppointments = appointmentMapper.selectList(apptQw);
+            if (matchedAppointments == null || matchedAppointments.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+            dateAppointmentIds = matchedAppointments.stream()
+                    .map(Appointment::getId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (dateAppointmentIds.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+        }
+
+        String trimmedKeyword = keyword == null ? null : keyword.trim();
+        boolean hasKeyword = trimmedKeyword != null && !trimmedKeyword.isEmpty();
+        List<Long> keywordDoctorIds = List.of();
+        List<Long> keywordAppointmentIds = List.of();
+        if (hasKeyword) {
+            LambdaQueryWrapper<Doctor> doctorQw = new LambdaQueryWrapper<Doctor>()
+                    .select(Doctor::getId);
+            if (deptId != null) {
+                doctorQw.eq(Doctor::getDeptId, deptId);
+            }
+            String strippedName = trimmedKeyword.endsWith("医生")
+                    ? trimmedKeyword.substring(0, trimmedKeyword.length() - 2).trim()
+                    : "";
+            if (!strippedName.isEmpty()) {
+                doctorQw.and(w -> w.like(Doctor::getName, trimmedKeyword)
+                        .or()
+                        .like(Doctor::getName, strippedName));
+            } else {
+                doctorQw.like(Doctor::getName, trimmedKeyword);
+            }
+            List<Doctor> matchedDoctors = doctorMapper.selectList(doctorQw);
+            if (matchedDoctors != null && !matchedDoctors.isEmpty()) {
+                keywordDoctorIds = matchedDoctors.stream()
+                        .map(Doctor::getId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .collect(Collectors.toList());
+            }
+
+            List<MedicalRecord> matchedRecords = medicalRecordMapper.selectList(
+                    new LambdaQueryWrapper<MedicalRecord>()
+                            .select(MedicalRecord::getAppointmentId)
+                            .eq(MedicalRecord::getPatientId, patientId)
+                            .and(w -> w.like(MedicalRecord::getDiagnosis, trimmedKeyword)
+                                    .or()
+                                    .like(MedicalRecord::getChiefComplaint, trimmedKeyword)));
+            if (matchedRecords != null && !matchedRecords.isEmpty()) {
+                keywordAppointmentIds = matchedRecords.stream()
+                        .map(MedicalRecord::getAppointmentId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .collect(Collectors.toList());
+            }
+
+            if (keywordDoctorIds.isEmpty() && keywordAppointmentIds.isEmpty()) {
+                return new Page<>(page, size, 0);
+            }
+        }
+
+        LambdaQueryWrapper<Consultation> qw = new LambdaQueryWrapper<Consultation>()
+                .eq(Consultation::getPatientId, patientId);
+        applyStatusFilter(qw, status);
+        if (deptDoctorIds != null) {
+            qw.in(Consultation::getDoctorId, deptDoctorIds);
+        }
+        if (dateAppointmentIds != null) {
+            qw.in(Consultation::getAppointmentId, dateAppointmentIds);
+        }
+        if (hasKeyword) {
+            final List<Long> finalKwDoctorIds = keywordDoctorIds;
+            final List<Long> finalKwApptIds = keywordAppointmentIds;
+            qw.and(w -> {
+                if (!finalKwDoctorIds.isEmpty()) {
+                    w.in(Consultation::getDoctorId, finalKwDoctorIds);
+                }
+                if (!finalKwApptIds.isEmpty()) {
+                    if (!finalKwDoctorIds.isEmpty()) {
+                        w.or();
+                    }
+                    w.in(Consultation::getAppointmentId, finalKwApptIds);
+                }
+            });
+        }
+        qw.orderByDesc(Consultation::getCreateTime);
+
+        Page<Consultation> result = consultationMapper.selectPage(new Page<>(page, size), qw);
+        fillDoctorAndDeptInfo(result.getRecords());
+        fillAppointmentInfo(result.getRecords());
+        fillMedicalRecordAndPrescriptionInfo(result.getRecords());
+        return result;
     }
 
     @Override
@@ -339,6 +473,119 @@ public class ConsultationServiceImpl implements ConsultationService {
             if (d != null) {
                 c.setDoctorAvatar(d.getAvatar());
             }
+        }
+    }
+
+    private void fillDoctorAndDeptInfo(List<Consultation> list) {
+        if (list == null || list.isEmpty()) return;
+        Set<Long> doctorIds = list.stream()
+                .map(Consultation::getDoctorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (doctorIds.isEmpty()) return;
+
+        List<Doctor> doctors = doctorMapper.selectBatchIds(doctorIds);
+        Map<Long, Doctor> doctorMap = new HashMap<>();
+        if (doctors != null) {
+            for (Doctor d : doctors) {
+                if (d != null && d.getId() != null) {
+                    doctorMap.put(d.getId(), d);
+                }
+            }
+        }
+        Map<Long, String> deptNameMap = loadDepartmentNameMap();
+        for (Consultation c : list) {
+            Doctor d = c.getDoctorId() == null ? null : doctorMap.get(c.getDoctorId());
+            if (d != null) {
+                c.setDoctorName(d.getName());
+                c.setDoctorTitle(d.getTitle());
+                c.setDoctorAvatar(d.getAvatar());
+                c.setDepartmentName(d.getDeptId() == null ? null : deptNameMap.get(d.getDeptId()));
+            }
+        }
+    }
+
+    private Map<Long, String> loadDepartmentNameMap() {
+        if (departmentCacheService == null) {
+            return Map.of();
+        }
+        List<Department> all = departmentCacheService.getAllDepartments();
+        if (all == null || all.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>(all.size());
+        for (Department d : all) {
+            if (d != null && d.getId() != null) {
+                map.put(d.getId(), d.getName());
+            }
+        }
+        return map;
+    }
+
+    private void fillMedicalRecordAndPrescriptionInfo(List<Consultation> list) {
+        if (list == null || list.isEmpty()) return;
+        Set<Long> appointmentIds = list.stream()
+                .map(Consultation::getAppointmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, MedicalRecord> recordMap = new HashMap<>();
+        if (!appointmentIds.isEmpty()) {
+            List<MedicalRecord> records = medicalRecordMapper.selectList(
+                    new LambdaQueryWrapper<MedicalRecord>()
+                            .in(MedicalRecord::getAppointmentId, appointmentIds)
+                            .orderByDesc(MedicalRecord::getCreateTime));
+            if (records != null) {
+                for (MedicalRecord r : records) {
+                    if (r != null && r.getAppointmentId() != null) {
+                        recordMap.putIfAbsent(r.getAppointmentId(), r);
+                    }
+                }
+            }
+        }
+
+        Set<Long> recordIds = recordMap.values().stream()
+                .map(MedicalRecord::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Integer> prescriptionCountMap = new HashMap<>();
+        if (!recordIds.isEmpty()) {
+            List<Prescription> prescriptions = prescriptionMapper.selectList(
+                    new LambdaQueryWrapper<Prescription>()
+                            .select(Prescription::getId, Prescription::getRecordId)
+                            .in(Prescription::getRecordId, recordIds));
+            if (prescriptions != null) {
+                for (Prescription p : prescriptions) {
+                    if (p != null && p.getRecordId() != null) {
+                        prescriptionCountMap.merge(p.getRecordId(), 1, Integer::sum);
+                    }
+                }
+            }
+        }
+
+        for (Consultation c : list) {
+            MedicalRecord mr = c.getAppointmentId() == null ? null : recordMap.get(c.getAppointmentId());
+            if (mr != null) {
+                c.setHasMedicalRecord(true);
+                c.setChiefComplaint(mr.getChiefComplaint());
+                c.setDiagnosis(mr.getDiagnosis());
+                c.setPrescriptionCount(mr.getId() == null ? 0 : prescriptionCountMap.getOrDefault(mr.getId(), 0));
+            } else {
+                c.setHasMedicalRecord(false);
+                c.setPrescriptionCount(0);
+            }
+        }
+    }
+
+    private void applyStatusFilter(LambdaQueryWrapper<Consultation> qw, String status) {
+        if (status == null || status.isBlank()) return;
+        List<String> statuses = java.util.Arrays.stream(status.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toList());
+        if (statuses.size() == 1) {
+            qw.eq(Consultation::getStatus, statuses.get(0));
+        } else if (statuses.size() > 1) {
+            qw.in(Consultation::getStatus, statuses);
         }
     }
 

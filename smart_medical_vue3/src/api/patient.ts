@@ -2,6 +2,26 @@ import api from './index'
 
 export type SmsCodeScene = 'REGISTER' | 'LOGIN' | 'RESET_PASSWORD'
 
+export interface PatientAppointmentQueryParams {
+  status?: string
+  doctorName?: string
+  deptId?: number
+  startDate?: string
+  endDate?: string
+  page?: number
+  size?: number
+}
+
+export interface PatientConsultationQueryParams {
+  status?: string
+  keyword?: string
+  deptId?: number
+  startDate?: string
+  endDate?: string
+  page?: number
+  size?: number
+}
+
 export const patientApi = {
   sendCode: (phone: string, scene: SmsCodeScene = 'REGISTER') => api.post('/patient/send-code', { phone, scene }),
   register: (data: { phone: string; code: string; password: string }) => api.post('/patient/register', data),
@@ -18,11 +38,11 @@ export const patientApi = {
   searchDoctors: (keyword: string) => api.get('/doctors/search', { params: { keyword } }),
   getAppointmentConfig: () => api.get('/appointments/config'),
   createAppointment: (data: any) => api.post('/appointments', data),
-  getAppointments: (params?: any) => api.get('/appointments', { params }),
+  getAppointments: (params?: PatientAppointmentQueryParams) => api.get('/appointments', { params }),
   getAppointment: (id: number) => api.get(`/appointments/${id}`),
   payAppointment: (id: number, data?: { payMethod?: string }) => api.put(`/appointments/${id}/pay`, data || {}),
   cancelAppointment: (id: number) => api.put(`/appointments/${id}/cancel`),
-  getConsultations: (params?: any) => api.get('/consultations', { params }),
+  getConsultations: (params?: PatientConsultationQueryParams) => api.get('/consultations', { params }),
   getMessages: (id: number, params?: any) => api.get(`/consultations/${id}/messages`, { params }),
   sendMessage: (id: number, data: any) => api.post(`/consultations/${id}/messages`, data),
   getConsultationByAppointment: (appointmentId: number) => api.get(`/consultations/by-appointment/${appointmentId}`),
