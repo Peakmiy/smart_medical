@@ -28,6 +28,10 @@
         <el-icon><FirstAidKit /></el-icon>
         <span>药品管理</span>
       </el-menu-item>
+      <el-menu-item index="/admin/pharmacy">
+        <el-icon><Tickets /></el-icon>
+        <span>药房发药</span>
+      </el-menu-item>
       <el-menu-item index="/admin/schedules">
         <el-icon><Calendar /></el-icon>
         <span>排班管理</span>
@@ -76,7 +80,7 @@
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { DataAnalysis, OfficeBuilding, UserFilled, Avatar, FirstAidKit, Calendar, TrendCharts, User, SwitchButton } from '@element-plus/icons-vue'
+import { DataAnalysis, OfficeBuilding, UserFilled, Avatar, FirstAidKit, Tickets, Calendar, TrendCharts, User, SwitchButton } from '@element-plus/icons-vue'
 
 const route = useRoute(), router = useRouter(), store = useUserStore()
 onMounted(() => store.refresh())

@@ -1,6 +1,7 @@
 package com.example.smart_medical_system.service;
 
 import com.example.smart_medical_system.entity.Appointment;
+import com.example.smart_medical_system.entity.PrescriptionOrder;
 import com.example.smart_medical_system.entity.Schedule;
 
 /**
@@ -23,4 +24,6 @@ public interface RealtimeNotificationService {
     void notifyDoctorScheduleSuspended(Schedule schedule, int cancelledCount, int refundedCount, String reason);
 
     void notifyDoctorScheduleUpdated(Schedule schedule, String summary);
+
+    void notifyPatientPrescriptionDispensed(PrescriptionOrder order);
 }

@@ -81,11 +81,29 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="问诊状态" width="115">
+        <el-table-column label="问诊状态" width="110">
           <template #default="{ row }">
             <span class="sm-badge" :class="row.status === 'COMPLETED' ? 'sm-badge-success' : 'sm-badge-warning'">
               {{ row.status === 'COMPLETED' ? '已完成' : '进行中' }}
             </span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="病历与处方" min-width="165">
+          <template #default="{ row }">
+            <div class="clinical-status-cell">
+              <el-tag :type="row.hasMedicalRecord ? 'success' : 'danger'" size="small" effect="light">
+                {{ row.hasMedicalRecord ? '已填病历' : '未填病历' }}
+              </el-tag>
+              <el-tag
+                v-if="(row.prescriptionCount ?? 0) > 0"
+                :type="rxStatusTagType(row.prescriptionOrderStatus)"
+                size="small"
+                effect="plain"
+              >
+                {{ row.prescriptionCount }} 项处方 · {{ rxStatusLabel(row.prescriptionOrderStatus) }}
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
 
@@ -95,7 +113,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="230" align="right">
+        <el-table-column label="操作" width="245" align="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === 'IN_PROGRESS'"
@@ -103,17 +121,26 @@
               size="small"
               @click="router.push('/doctor/consultation/' + row.appointmentId)"
             >
-              进入问诊工作台
+              {{ row.hasMedicalRecord ? '进入问诊工作台' : '去填写病历' }}
             </el-button>
-            <el-button
+            <el-tooltip
               v-if="row.status === 'IN_PROGRESS'"
-              type="success"
-              plain
-              size="small"
-              @click="finish(row.id)"
+              :disabled="Boolean(row.hasMedicalRecord)"
+              content="请先进入工作台填写并保存电子病历后再完成问诊"
+              placement="top"
             >
-              完成问诊
-            </el-button>
+              <span style="display: inline-block; margin-left: 8px">
+                <el-button
+                  type="success"
+                  plain
+                  size="small"
+                  :disabled="!row.hasMedicalRecord"
+                  @click="finish(row)"
+                >
+                  完成问诊
+                </el-button>
+              </span>
+            </el-tooltip>
             <el-button
               v-else
               plain
@@ -206,18 +233,37 @@ async function load() {
   }
 }
 
-async function finish(id: number) {
+function rxStatusLabel(status?: string) {
+  if (status === 'DISPENSED') return '已发药'
+  if (status === 'PAID') return '待取药'
+  return '待缴费'
+}
+
+function rxStatusTagType(status?: string) {
+  if (status === 'DISPENSED') return 'success'
+  if (status === 'PAID') return 'warning'
+  return 'info'
+}
+
+async function finish(row: any) {
+  if (!row?.hasMedicalRecord) {
+    ElMessage.warning('请先进入问诊工作台填写并保存电子病历，再完成问诊')
+    router.push('/doctor/consultation/' + row.appointmentId)
+    return
+  }
   try {
-    await ElMessageBox.confirm('确定将本次问诊标记为已完成吗？', '完成问诊', {
+    await ElMessageBox.confirm('确定将本次问诊标记为已完成吗？请确认病历与处方均已核对保存。', '完成问诊', {
       confirmButtonText: '确认完成',
       cancelButtonText: '取消',
       type: 'warning'
     })
-    await doctorApi.finishConsultation(id)
+    await doctorApi.finishConsultation(row.id)
     ElMessage.success('问诊已完成')
     load()
-  } catch {
-    // cancelled
+  } catch (e: any) {
+    if (e !== 'cancel' && e !== 'close') {
+      showApiError(e, '完成问诊失败')
+    }
   }
 }
 
@@ -314,5 +360,12 @@ onMounted(load)
 
 .muted-text {
   color: var(--sm-text-muted);
+}
+
+.clinical-status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 </style>

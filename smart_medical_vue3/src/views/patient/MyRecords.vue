@@ -152,6 +152,13 @@
               <span v-if="(r.prescriptionCount ?? 0) > 0" class="rx-pill">
                 含 {{ r.prescriptionCount }} 项处方
               </span>
+              <span
+                v-if="(r.prescriptionCount ?? 0) > 0 && r.prescriptionOrderStatus"
+                class="rx-order-pill"
+                :class="`is-${String(r.prescriptionOrderStatus).toLowerCase()}`"
+              >
+                {{ rxOrderStatusLabel(r.prescriptionOrderStatus) }}
+              </span>
               <span class="sm-badge" :class="statusClass(r.status)">
                 {{ statusLabel(r.status) }}
               </span>
@@ -369,6 +376,12 @@ function statusClass(status?: string) {
   return 'sm-badge-muted'
 }
 
+function rxOrderStatusLabel(status?: string) {
+  if (status === 'DISPENSED') return '已发药'
+  if (status === 'PAID') return '待取药'
+  return '处方待缴费'
+}
+
 function recordStatusClass(status?: string) {
   if (!status) return ''
   return `is-${String(status).toLowerCase()}`
@@ -498,7 +511,8 @@ onMounted(() => {
   unsubscribe = subscribeNotifications('PATIENT', evt => {
     if (
       evt.event === 'APPOINTMENT_CONFIRMED' ||
-      evt.event === 'APPOINTMENT_COMPLETED'
+      evt.event === 'APPOINTMENT_COMPLETED' ||
+      evt.event === 'PRESCRIPTION_DISPENSED'
     ) {
       load(true)
     }
@@ -876,6 +890,32 @@ onBeforeUnmount(() => {
   color: #b45309;
   background: #fffbeb;
   border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.rx-order-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  line-height: 1.2;
+}
+
+.rx-order-pill.is-unpaid {
+  color: #c2410c;
+  background: #fff7ed;
+  border: 1px solid rgba(234, 88, 12, 0.25);
+}
+
+.rx-order-pill.is-paid {
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid rgba(13, 148, 136, 0.28);
+}
+
+.rx-order-pill.is-dispensed {
+  color: #047857;
+  background: #ecfdf5;
+  border: 1px solid rgba(16, 185, 129, 0.28);
 }
 
 /* 临床摘要条 */

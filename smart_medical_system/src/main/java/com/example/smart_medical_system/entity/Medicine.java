@@ -14,6 +14,8 @@ public class Medicine {
     private String specification;
     private String manufacturer;
     private BigDecimal referencePrice;
+    private Integer stock;
+    private Integer status;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
     @TableField(fill = FieldFill.INSERT_UPDATE)

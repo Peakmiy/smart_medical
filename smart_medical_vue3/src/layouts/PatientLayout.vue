@@ -207,6 +207,20 @@ function handlePatientNotification(evt: RealtimeNotificationEvent) {
         }
       }
     })
+  } else if (evt.event === 'PRESCRIPTION_DISPENSED') {
+    ElNotification({
+      title: evt.title || '处方已完成发药',
+      message: evt.message || '您的处方已由药房核销发药，请按医嘱规范用药',
+      type: 'success',
+      duration: 6000,
+      onClick: () => {
+        if (evt.appointmentId) {
+          router.push(`/patient/record/${evt.appointmentId}`)
+        } else {
+          router.push('/patient/records')
+        }
+      }
+    })
   } else if (evt.event === 'SCHEDULE_SUSPENDED') {
     ElNotification({
       title: evt.title || '门诊停诊通知',

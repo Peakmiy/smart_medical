@@ -157,18 +157,21 @@
           </template>
 
           <div class="tab-scroll-body">
-            <div class="status-banner" :class="prescForm.recordId ? 'is-saved' : 'is-pending'">
+            <div class="status-banner" :class="recordBannerClass">
               <el-icon><InfoFilled /></el-icon>
-              <span>
-                {{
-                  prescForm.recordId
-                    ? `病历已建档（病历编号 #${prescForm.recordId}），可继续切换至「开具处方」添加药品。`
-                    : '请根据问诊沟通内容填写主诉、诊断与医嘱，保存病历后即可开具处方。'
-                }}
-              </span>
+              <div>
+                <div>{{ recordBannerText }}</div>
+                <div v-if="recordMeta.editDeadline" class="banner-sub">
+                  {{
+                    isRecordEditExpired
+                      ? `可编辑截止时间：${formatTime(recordMeta.editDeadline)}（已超期，仅支持查阅）`
+                      : `24 小时可编辑窗口剩余：${formatRemainingEditWindow(remainingEditSeconds)}（截止 ${formatTime(recordMeta.editDeadline)}）`
+                  }}
+                </div>
+              </div>
             </div>
 
-            <el-form :model="recordForm" label-position="top" class="clinical-form">
+            <el-form :model="recordForm" :disabled="isRecordEditExpired" label-position="top" class="clinical-form">
               <el-form-item label="主诉">
                 <el-input
                   v-model="recordForm.chiefComplaint"
@@ -210,8 +213,14 @@
                 />
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" :loading="savingRecord" style="width: 100%; height: 42px" @click="saveRecord">
-                  保存电子病历
+                <el-button
+                  type="primary"
+                  :loading="savingRecord"
+                  :disabled="isRecordEditExpired"
+                  style="width: 100%; height: 42px"
+                  @click="saveRecord"
+                >
+                  {{ isRecordEditExpired ? '已超过 24 小时编辑期限（只读）' : (prescForm.recordId ? '更新电子病历' : '保存电子病历') }}
                 </el-button>
               </el-form-item>
             </el-form>
@@ -234,30 +243,59 @@
               <el-icon><WarningFilled /></el-icon>
               <span>请先在「填写病历」标签页保存病历，再为患者添加处方药品。</span>
             </div>
+            <div v-else-if="isRecordEditExpired" class="status-banner is-danger">
+              <el-icon><WarningFilled /></el-icon>
+              <span>病历已超过 24 小时可编辑期限（截止 {{ formatTime(recordMeta.editDeadline) }}），无法新增、修改或删除处方。</span>
+            </div>
+            <div v-else-if="isPrescriptionPaidOrDispensed" class="status-banner is-warn">
+              <el-icon><WarningFilled /></el-icon>
+              <span>
+                {{
+                  prescriptionOrder?.status === 'DISPENSED'
+                    ? '该处方单已由药房完成发药，已彻底锁定不可修改或删除。'
+                    : '患者已完成处方缴费（待药房取药），处方已锁定；如需调整需由患者在发药前申请退费。'
+                }}
+              </span>
+            </div>
+            <div v-else class="status-banner is-saved">
+              <el-icon><InfoFilled /></el-icon>
+              <span>
+                可编辑处方（剩余窗口 {{ formatRemainingEditWindow(remainingEditSeconds) }}），患者将在完成问诊后按处方总额缴费取药。
+              </span>
+            </div>
 
-            <el-form :model="prescForm" label-position="top" class="clinical-form">
+            <el-form
+              :model="prescForm"
+              :disabled="!prescForm.recordId || isPrescriptionLocked"
+              label-position="top"
+              class="clinical-form"
+            >
               <el-form-item label="选择药品">
                 <el-select
                   v-model="prescForm.medicineId"
                   filterable
-                  placeholder="搜索并选择药品"
+                  placeholder="搜索并选择上架药品"
                   style="width: 100%"
                 >
                   <el-option
-                    v-for="m in medicines"
+                    v-for="m in selectableMedicines"
                     :key="m.id"
-                    :label="m.specification ? `${m.name} (${m.specification})` : m.name"
+                    :label="formatMedicineOptionLabel(m)"
                     :value="m.id"
+                    :disabled="m.isFallbackOffShelf ? false : (m.stock ?? 0) <= 0"
                   />
                 </el-select>
               </el-form-item>
 
-              <div class="form-row-2">
+              <div class="form-row-3">
                 <el-form-item label="单次用量">
                   <el-input v-model="prescForm.dosage" placeholder="如：1片 / 10ml" />
                 </el-form-item>
                 <el-form-item label="用药天数">
                   <el-input-number v-model="prescForm.days" :min="1" :max="90" style="width: 100%" />
+                </el-form-item>
+                <el-form-item label="开药数量">
+                  <el-input-number v-model="prescForm.quantity" :min="1" :max="999" style="width: 100%" />
                 </el-form-item>
               </div>
 
@@ -269,28 +307,82 @@
                 <el-input v-model="prescForm.notes" placeholder="特殊注意事项..." />
               </el-form-item>
 
+              <div v-if="selectedMedicinePrice != null" class="rx-calc-bar">
+                <span>参考单价 {{ formatMoney(selectedMedicinePrice) }} × {{ prescForm.quantity || 1 }}</span>
+                <strong>预计小计 {{ formatMoney(selectedMedicinePrice * (prescForm.quantity || 1)) }}</strong>
+              </div>
+
               <el-form-item>
-                <el-button
-                  type="primary"
-                  :loading="addingPresc"
-                  :disabled="!prescForm.recordId"
-                  style="width: 100%; height: 42px"
-                  @click="addPrescription"
-                >
-                  添加到处方单
-                </el-button>
+                <div class="rx-submit-row">
+                  <el-button
+                    v-if="editingPrescriptionId"
+                    plain
+                    style="height: 42px"
+                    @click="cancelEditPrescription"
+                  >
+                    取消编辑
+                  </el-button>
+                  <el-button
+                    type="primary"
+                    :loading="addingPresc"
+                    :disabled="!prescForm.recordId || isPrescriptionLocked"
+                    style="flex: 1; height: 42px"
+                    @click="submitPrescription"
+                  >
+                    {{ editingPrescriptionId ? '保存处方修改' : '添加到处方单' }}
+                  </el-button>
+                </div>
               </el-form-item>
             </el-form>
 
             <!-- 已开具处方列表 -->
             <div v-if="prescriptions.length" class="rx-history">
-              <div class="rx-history-title">本次已开具处方（{{ prescriptions.length }}）</div>
-              <div v-for="(p, idx) in prescriptions" :key="p.id || idx" class="rx-item">
-                <div class="rx-name">{{ p.medicineName || getMedicineName(p.medicineId) }}</div>
+              <div class="rx-history-head">
+                <div class="rx-history-title">本次已开具处方（{{ prescriptions.length }}）</div>
+                <div class="rx-order-meta">
+                  <el-tag :type="orderStatusTagType(prescriptionOrder?.status)" size="small">
+                    {{ orderStatusLabel(prescriptionOrder?.status) }}
+                  </el-tag>
+                  <strong class="rx-total-text">合计 {{ formatMoney(prescriptionTotalAmount) }}</strong>
+                </div>
+              </div>
+              <div
+                v-for="(p, idx) in prescriptions"
+                :key="p.id || idx"
+                class="rx-item"
+                :class="{ 'is-editing': editingPrescriptionId === p.id }"
+              >
+                <div class="rx-item-top">
+                  <div>
+                    <div class="rx-name">
+                      {{ p.medicineName || getMedicineName(p.medicineId) }}
+                      <span v-if="p.specification" class="rx-spec">（{{ p.specification }}）</span>
+                    </div>
+                  </div>
+                  <div class="rx-price-col">
+                    <span class="rx-qty">× {{ p.quantity ?? 1 }}</span>
+                    <strong class="rx-sub">{{ formatMoney(p.subtotal ?? ((p.unitPrice ?? 0) * (p.quantity ?? 1))) }}</strong>
+                  </div>
+                </div>
                 <div class="rx-meta">
                   <span v-if="p.dosage">用量：{{ p.dosage }}</span>
                   <span v-if="p.usageMethod">{{ p.usageMethod }}</span>
                   <span v-if="p.days">{{ p.days }} 天</span>
+                  <span v-if="p.notes">备注：{{ p.notes }}</span>
+                </div>
+                <div v-if="!isPrescriptionLocked" class="rx-item-actions">
+                  <el-button link type="primary" size="small" @click="startEditPrescription(p)">
+                    编辑
+                  </el-button>
+                  <el-button
+                    link
+                    type="danger"
+                    size="small"
+                    :loading="deletingPrescId === p.id"
+                    @click="removePrescription(p)"
+                  >
+                    删除
+                  </el-button>
                 </div>
               </div>
             </div>
@@ -327,6 +419,7 @@ import {
   validateConsultationImage
 } from '@/utils/consultationImage'
 import { useUserStore } from '@/stores/user'
+import { formatMoney } from '@/utils/payment'
 import UserAvatar from '@/components/UserAvatar.vue'
 
 const route = useRoute()
@@ -378,12 +471,146 @@ const prescForm = ref({
   dosage: '',
   usageMethod: '',
   days: 7,
+  quantity: 1,
   notes: '',
   recordId: null as number | null
 })
 
+const recordMeta = ref<{
+  createTime: string | null
+  editDeadline: string | null
+  editable: boolean
+  remainingEditSeconds: number | null
+}>({
+  createTime: null,
+  editDeadline: null,
+  editable: true,
+  remainingEditSeconds: null
+})
+const remainingEditSeconds = ref<number | null>(null)
+let editWindowTimer: number | null = null
+
 const medicines = ref<any[]>([])
 const prescriptions = ref<any[]>([])
+const prescriptionOrder = ref<any | null>(null)
+const editingPrescriptionId = ref<number | null>(null)
+const editingFallbackMedicine = ref<any | null>(null)
+const deletingPrescId = ref<number | null>(null)
+
+const isRecordEditExpired = computed(() => {
+  if (!prescForm.value.recordId) return false
+  if (remainingEditSeconds.value !== null) return remainingEditSeconds.value <= 0
+  return recordMeta.value.editable === false
+})
+
+const isPrescriptionPaidOrDispensed = computed(() => {
+  const st = prescriptionOrder.value?.status
+  return st === 'PAID' || st === 'DISPENSED'
+})
+
+const isPrescriptionLocked = computed(() => {
+  return isRecordEditExpired.value || isPrescriptionPaidOrDispensed.value
+})
+
+const recordBannerClass = computed(() => {
+  if (!prescForm.value.recordId) return 'is-pending'
+  if (isRecordEditExpired.value) return 'is-danger'
+  return 'is-saved'
+})
+
+const recordBannerText = computed(() => {
+  if (!prescForm.value.recordId) {
+    return '请根据问诊沟通内容填写主诉、诊断与医嘱，保存病历后方可开具处方及完成问诊。'
+  }
+  if (isRecordEditExpired.value) {
+    return `病历已建档（病历编号 #${prescForm.value.recordId}），已超过 24 小时编辑期限，当前为只读状态。`
+  }
+  return `病历已建档（病历编号 #${prescForm.value.recordId}），可继续更新或切换至「开具处方」管理药品。`
+})
+
+const selectableMedicines = computed(() => {
+  const list = [...medicines.value]
+  if (
+    editingFallbackMedicine.value &&
+    !list.some(m => m.id === editingFallbackMedicine.value.id)
+  ) {
+    list.unshift(editingFallbackMedicine.value)
+  }
+  return list
+})
+
+const selectedMedicinePrice = computed(() => {
+  if (!prescForm.value.medicineId) return null
+  const found = selectableMedicines.value.find(m => m.id === prescForm.value.medicineId)
+  if (!found || found.referencePrice == null) return null
+  return Number(found.referencePrice)
+})
+
+const prescriptionTotalAmount = computed(() => {
+  if (prescriptionOrder.value?.totalAmount != null) {
+    return Number(prescriptionOrder.value.totalAmount)
+  }
+  return prescriptions.value.reduce((acc, item) => {
+    const sub = item.subtotal != null ? Number(item.subtotal) : Number(item.unitPrice ?? 0) * Number(item.quantity ?? 1)
+    return acc + (Number.isFinite(sub) ? sub : 0)
+  }, 0)
+})
+
+function formatTime(t: any) {
+  if (!t) return '-'
+  if (typeof t === 'string') return t.replace('T', ' ').substring(0, 19)
+  return new Date(t).toLocaleString('zh-CN')
+}
+
+function formatRemainingEditWindow(seconds: number | null) {
+  if (seconds == null || seconds <= 0) return '已超期'
+  const hrs = Math.floor(seconds / 3600)
+  const mins = Math.floor((seconds % 3600) / 60)
+  if (hrs > 0) return `${hrs} 小时 ${mins} 分钟`
+  return `${Math.max(1, mins)} 分钟`
+}
+
+function formatMedicineOptionLabel(m: any) {
+  const spec = m.specification ? ` (${m.specification})` : ''
+  const price = m.referencePrice != null ? ` · ${formatMoney(m.referencePrice)}` : ''
+  if (m.isFallbackOffShelf) {
+    return `${m.name}${spec}${price} · 原开具药品（已下架）`
+  }
+  const stock = m.stock ?? 0
+  return `${m.name}${spec}${price} · 库存 ${stock}`
+}
+
+function orderStatusLabel(status?: string) {
+  if (status === 'DISPENSED') return '已发药'
+  if (status === 'PAID') return '已缴费待取药'
+  return '待缴费'
+}
+
+function orderStatusTagType(status?: string) {
+  if (status === 'DISPENSED') return 'success'
+  if (status === 'PAID') return 'warning'
+  return 'info'
+}
+
+function startEditWindowCountdown() {
+  if (editWindowTimer) {
+    clearInterval(editWindowTimer)
+    editWindowTimer = null
+  }
+  if (remainingEditSeconds.value == null || remainingEditSeconds.value <= 0) return
+  editWindowTimer = window.setInterval(() => {
+    if (remainingEditSeconds.value != null && remainingEditSeconds.value > 0) {
+      remainingEditSeconds.value -= 1
+      if (remainingEditSeconds.value <= 0) {
+        recordMeta.value.editable = false
+        if (editWindowTimer) {
+          clearInterval(editWindowTimer)
+          editWindowTimer = null
+        }
+      }
+    }
+  }, 1000)
+}
 
 function getPatientDisplayName(msg?: any) {
   const name = String(msg?.senderName || patientName.value || '').trim()
@@ -506,9 +733,24 @@ async function loadMessages() {
 
 async function loadPrescriptions(recordId: number) {
   try {
-    const r = await doctorApi.getPrescriptions(recordId)
+    const [r, orderRes] = await Promise.all([
+      doctorApi.getPrescriptions(recordId),
+      doctorApi.getPrescriptionOrder(recordId).catch(() => ({ data: null }))
+    ])
     prescriptions.value = Array.isArray(r.data) ? r.data : (r.data?.records || [])
+    prescriptionOrder.value = orderRes?.data || null
   } catch { /* ignore */ }
+}
+
+function applyRecordMeta(data: any) {
+  recordMeta.value = {
+    createTime: data?.createTime || null,
+    editDeadline: data?.editDeadline || null,
+    editable: data?.editable !== false,
+    remainingEditSeconds: data?.remainingEditSeconds ?? null
+  }
+  remainingEditSeconds.value = data?.remainingEditSeconds ?? null
+  startEditWindowCountdown()
 }
 
 async function loadRecord() {
@@ -516,11 +758,12 @@ async function loadRecord() {
     const r = await doctorApi.getMedicalRecord(appointmentId)
     if (r.data) {
       prescForm.value.recordId = r.data.id
-      if (r.data.chiefComplaint) recordForm.value.chiefComplaint = r.data.chiefComplaint
-      if (r.data.presentIllness) recordForm.value.presentIllness = r.data.presentIllness
-      if (r.data.pastHistory) recordForm.value.pastHistory = r.data.pastHistory
-      if (r.data.diagnosis) recordForm.value.diagnosis = r.data.diagnosis
-      if (r.data.advice) recordForm.value.advice = r.data.advice
+      recordForm.value.chiefComplaint = r.data.chiefComplaint || ''
+      recordForm.value.presentIllness = r.data.presentIllness || ''
+      recordForm.value.pastHistory = r.data.pastHistory || ''
+      recordForm.value.diagnosis = r.data.diagnosis || ''
+      recordForm.value.advice = r.data.advice || ''
+      applyRecordMeta(r.data)
       if (r.data.id) loadPrescriptions(r.data.id)
     }
   } catch { /* ignore */ }
@@ -686,6 +929,10 @@ async function send() {
 }
 
 async function saveRecord() {
+  if (isRecordEditExpired.value) {
+    ElMessage.warning('病历已超过 24 小时可编辑期限')
+    return
+  }
   if (!recordForm.value.chiefComplaint.trim() && !recordForm.value.diagnosis.trim()) {
     ElMessage.warning('请至少填写主诉或临床诊断')
     return
@@ -695,9 +942,11 @@ async function saveRecord() {
     if (prescForm.value.recordId) {
       await doctorApi.updateMedicalRecord(prescForm.value.recordId, recordForm.value)
       ElMessage.success('病历已更新保存')
+      await loadRecord()
     } else {
       const res = await doctorApi.createMedicalRecord(recordForm.value)
       prescForm.value.recordId = res.data?.id
+      if (res.data) applyRecordMeta(res.data)
       ElMessage.success('病历保存成功，现在可以为患者开具处方')
     }
   } catch (e: any) {
@@ -707,9 +956,57 @@ async function saveRecord() {
   }
 }
 
-async function addPrescription() {
+function resetPrescForm() {
+  const recordId = prescForm.value.recordId
+  editingPrescriptionId.value = null
+  editingFallbackMedicine.value = null
+  prescForm.value = {
+    medicineId: null,
+    dosage: '',
+    usageMethod: '',
+    days: 7,
+    quantity: 1,
+    notes: '',
+    recordId
+  }
+}
+
+function startEditPrescription(p: any) {
+  if (isPrescriptionLocked.value) return
+  editingPrescriptionId.value = p.id
+  if (p.medicineId && !medicines.value.some(m => m.id === p.medicineId)) {
+    editingFallbackMedicine.value = {
+      id: p.medicineId,
+      name: p.medicineName || `药品 #${p.medicineId}`,
+      specification: p.specification || '',
+      referencePrice: p.unitPrice ?? 0,
+      isFallbackOffShelf: true
+    }
+  } else {
+    editingFallbackMedicine.value = null
+  }
+  prescForm.value = {
+    medicineId: p.medicineId,
+    dosage: p.dosage || '',
+    usageMethod: p.usageMethod || '',
+    days: p.days || 7,
+    quantity: p.quantity || 1,
+    notes: p.notes || '',
+    recordId: prescForm.value.recordId
+  }
+}
+
+function cancelEditPrescription() {
+  resetPrescForm()
+}
+
+async function submitPrescription() {
   if (!prescForm.value.recordId) {
     ElMessage.warning('请先保存病历')
+    return
+  }
+  if (isPrescriptionLocked.value) {
+    ElMessage.warning('当前处方已锁定，无法修改')
     return
   }
   if (!prescForm.value.medicineId) {
@@ -719,28 +1016,61 @@ async function addPrescription() {
   addingPresc.value = true
   try {
     const recordId = prescForm.value.recordId
-    await doctorApi.createPrescription(prescForm.value)
-    ElMessage.success('处方已添加')
-    prescForm.value = {
-      medicineId: null,
-      dosage: '',
-      usageMethod: '',
-      days: 7,
-      notes: '',
-      recordId
+    if (editingPrescriptionId.value) {
+      await doctorApi.updatePrescription(editingPrescriptionId.value, prescForm.value)
+      ElMessage.success('处方修改已保存')
+    } else {
+      await doctorApi.createPrescription(prescForm.value)
+      ElMessage.success('处方已添加')
     }
+    resetPrescForm()
     await loadPrescriptions(recordId)
   } catch (e: any) {
-    showApiError(e, '添加失败')
+    showApiError(e, editingPrescriptionId.value ? '修改处方失败' : '添加失败')
   } finally {
     addingPresc.value = false
   }
 }
 
+async function removePrescription(p: any) {
+  if (!p?.id || isPrescriptionLocked.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定从处方单中删除「${p.medicineName || '该药品'}」吗？删除后将自动重算处方总额。`,
+      '删除处方明细',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+    deletingPrescId.value = p.id
+    await doctorApi.deletePrescription(p.id)
+    if (editingPrescriptionId.value === p.id) {
+      resetPrescForm()
+    }
+    ElMessage.success('已删除该处方明细')
+    if (prescForm.value.recordId) {
+      await loadPrescriptions(prescForm.value.recordId)
+    }
+  } catch (e: any) {
+    if (e !== 'cancel' && e !== 'close') {
+      showApiError(e, '删除失败')
+    }
+  } finally {
+    deletingPrescId.value = null
+  }
+}
+
 async function finishConsultation() {
   if (!consultationId.value) return
+  if (!prescForm.value.recordId) {
+    activeTab.value = 'record'
+    ElMessage.warning('请先填写并保存电子病历后再完成问诊')
+    return
+  }
   try {
-    await ElMessageBox.confirm('确定要结束本次问诊吗？请确认病历和处方均已保存。', '完成问诊', {
+    await ElMessageBox.confirm('确定要结束本次问诊吗？问诊结束后患者即可查看病历并对处方单发起缴费。', '完成问诊', {
       confirmButtonText: '确认完成',
       cancelButtonText: '取消',
       type: 'warning'
@@ -794,6 +1124,7 @@ onBeforeUnmount(() => {
   clearHeartbeat()
   if (reconnectTimer) clearTimeout(reconnectTimer)
   if (visibilityDebounceTimer) clearTimeout(visibilityDebounceTimer)
+  if (editWindowTimer) clearInterval(editWindowTimer)
   if (ws) {
     ws.onclose = null
     ws.close()
@@ -1144,10 +1475,51 @@ onBeforeUnmount(() => {
   color: #B45309;
 }
 
+.status-banner.is-danger {
+  background: #FEF2F2;
+  color: #B91C1C;
+}
+
+.banner-sub {
+  margin-top: 4px;
+  font-size: 11.5px;
+  opacity: 0.9;
+}
+
 .form-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.form-row-3 {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 10px;
+}
+
+.rx-calc-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: #f0fdfa;
+  border: 1px solid rgba(10, 79, 92, 0.14);
+  font-size: 12.5px;
+  color: var(--sm-text-secondary);
+}
+
+.rx-calc-bar strong {
+  color: var(--sm-primary);
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.rx-submit-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
 }
 
 .rx-history {
@@ -1156,11 +1528,31 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--sm-border-light);
 }
 
+.rx-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
 .rx-history-title {
   font-size: 13px;
   font-weight: 700;
   color: var(--sm-primary);
-  margin-bottom: 10px;
+}
+
+.rx-order-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rx-total-text {
+  font-size: 13px;
+  color: var(--sm-primary);
+  font-family: var(--sm-font-mono, monospace);
 }
 
 .rx-item {
@@ -1171,11 +1563,47 @@ onBeforeUnmount(() => {
   margin-bottom: 8px;
 }
 
+.rx-item.is-editing {
+  border-color: var(--sm-primary);
+  background: #f0fdfa;
+}
+
+.rx-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
 .rx-name {
   font-size: 14px;
   font-weight: 600;
   color: var(--sm-text);
-  margin-bottom: 4px;
+}
+
+.rx-spec {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sm-text-muted);
+}
+
+.rx-price-col {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.rx-qty {
+  font-size: 12px;
+  color: var(--sm-text-muted);
+}
+
+.rx-sub {
+  font-size: 13px;
+  color: var(--sm-primary);
 }
 
 .rx-meta {
@@ -1184,6 +1612,15 @@ onBeforeUnmount(() => {
   gap: 10px;
   font-size: 12px;
   color: var(--sm-text-secondary);
+}
+
+.rx-item-actions {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--sm-border-light);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 @media (max-width: 1120px) {

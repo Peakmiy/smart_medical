@@ -45,9 +45,13 @@ public interface AdminService {
 
     void updateMedicine(Long id, AdminMedicineRequest req);
 
+    void toggleMedicineStatus(Long id);
+
     void deleteMedicine(Long id);
 
     Page<Medicine> listMedicines(int page, int size, String keyword);
+
+    Page<Medicine> listMedicines(int page, int size, String keyword, Integer status);
 
     Page<AdminScheduleVO> listSchedules(Long doctorId, String doctorName, LocalDate scheduleDate, int page, int size);
 

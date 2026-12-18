@@ -14,6 +14,7 @@ import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.MedicalRecord;
 import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.entity.Prescription;
+import com.example.smart_medical_system.entity.PrescriptionOrder;
 import com.example.smart_medical_system.mapper.AppointmentMapper;
 import com.example.smart_medical_system.mapper.ChatMessageMapper;
 import com.example.smart_medical_system.mapper.ConsultationMapper;
@@ -21,6 +22,7 @@ import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.MedicalRecordMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.mapper.PrescriptionMapper;
+import com.example.smart_medical_system.mapper.PrescriptionOrderMapper;
 import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import com.example.smart_medical_system.websocket.ConsultationWebSocketHandler;
@@ -71,6 +73,8 @@ class ConsultationServiceImplTest {
     @Mock
     private PrescriptionMapper prescriptionMapper;
     @Mock
+    private PrescriptionOrderMapper prescriptionOrderMapper;
+    @Mock
     private ConsultationWebSocketHandler wsHandler;
     @Mock
     private RealtimeNotificationService realtimeNotificationService;
@@ -89,6 +93,7 @@ class ConsultationServiceImplTest {
         TableInfoHelper.initTableInfo(assistant, Doctor.class);
         TableInfoHelper.initTableInfo(assistant, MedicalRecord.class);
         TableInfoHelper.initTableInfo(assistant, Prescription.class);
+        TableInfoHelper.initTableInfo(assistant, PrescriptionOrder.class);
     }
 
     @Test
@@ -100,7 +105,14 @@ class ConsultationServiceImplTest {
         c.setPatientId(3L);
         c.setStatus("IN_PROGRESS");
 
+        MedicalRecord mr = new MedicalRecord();
+        mr.setId(501L);
+        mr.setAppointmentId(101L);
+        mr.setChiefComplaint("发热咳嗽 2 天");
+        mr.setDiagnosis("急性上呼吸道感染");
+
         when(consultationMapper.selectById(88L)).thenReturn(c);
+        when(medicalRecordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(mr));
         when(consultationMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(appointmentMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
@@ -110,6 +122,49 @@ class ConsultationServiceImplTest {
         verify(appointmentMapper).update(isNull(), any(LambdaUpdateWrapper.class));
         verify(wsHandler).broadcastConsultationFinished(eq(88L), any(LocalDateTime.class));
         verify(realtimeNotificationService).notifyPatientAppointmentCompleted(3L, 101L, 88L);
+    }
+
+    @Test
+    void finishConsultation_rejectsWhenMedicalRecordMissing() {
+        Consultation c = new Consultation();
+        c.setId(91L);
+        c.setAppointmentId(102L);
+        c.setDoctorId(7L);
+        c.setStatus("IN_PROGRESS");
+
+        when(consultationMapper.selectById(91L)).thenReturn(c);
+        when(medicalRecordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> consultationService.finishConsultation(91L, 7L));
+
+        assertEquals(ErrorCode.MEDICAL_RECORD_REQUIRED.getCode(), ex.getCode());
+        verify(consultationMapper, never()).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(wsHandler, never()).broadcastConsultationFinished(any(), any());
+    }
+
+    @Test
+    void finishConsultation_rejectsWhenMedicalRecordContentBlank() {
+        Consultation c = new Consultation();
+        c.setId(92L);
+        c.setAppointmentId(103L);
+        c.setDoctorId(7L);
+        c.setStatus("IN_PROGRESS");
+
+        MedicalRecord emptyMr = new MedicalRecord();
+        emptyMr.setId(502L);
+        emptyMr.setAppointmentId(103L);
+        emptyMr.setChiefComplaint("   ");
+        emptyMr.setDiagnosis("");
+
+        when(consultationMapper.selectById(92L)).thenReturn(c);
+        when(medicalRecordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(emptyMr));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> consultationService.finishConsultation(92L, 7L));
+
+        assertEquals(ErrorCode.MEDICAL_RECORD_REQUIRED.getCode(), ex.getCode());
+        verify(consultationMapper, never()).update(isNull(), any(LambdaUpdateWrapper.class));
     }
 
     @Test

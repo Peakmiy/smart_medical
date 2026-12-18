@@ -136,8 +136,19 @@ public class DoctorController {
     }
 
     @PostMapping("/prescriptions")
-    public Result<?> createPrescription(@RequestBody PrescriptionRequest req) {
+    public Result<?> createPrescription(@Valid @RequestBody PrescriptionRequest req) {
         return Result.ok(prescriptionService.create(AuthContext.getCurrentUserId(), req));
+    }
+
+    @PutMapping("/prescriptions/{id}")
+    public Result<?> updatePrescription(@PathVariable Long id, @Valid @RequestBody PrescriptionRequest req) {
+        return Result.ok(prescriptionService.update(id, AuthContext.getCurrentUserId(), req));
+    }
+
+    @DeleteMapping("/prescriptions/{id}")
+    public Result<?> deletePrescription(@PathVariable Long id) {
+        prescriptionService.delete(id, AuthContext.getCurrentUserId());
+        return Result.ok();
     }
 
     @GetMapping("/prescriptions/{recordId}")
@@ -146,13 +157,21 @@ public class DoctorController {
                 recordId, AuthContext.getCurrentUserId(), AuthContext.ROLE_DOCTOR));
     }
 
+    @GetMapping("/prescriptions/{recordId}/order")
+    public Result<?> getPrescriptionOrder(@PathVariable Long recordId) {
+        return Result.ok(prescriptionService.getOrderByRecordId(
+                recordId, AuthContext.getCurrentUserId(), AuthContext.ROLE_DOCTOR));
+    }
+
     @GetMapping("/medicines")
     public Result<?> listMedicines(@RequestParam(defaultValue = "1") int page,
                                     @RequestParam(defaultValue = "100") int size,
                                     @RequestParam(required = false) String keyword) {
-        LambdaQueryWrapper<Medicine> qw = new LambdaQueryWrapper<>();
-        if (keyword != null && !keyword.isEmpty()) {
-            qw.like(Medicine::getName, keyword);
+        LambdaQueryWrapper<Medicine> qw = new LambdaQueryWrapper<Medicine>()
+                .eq(Medicine::getStatus, 1)
+                .orderByAsc(Medicine::getId);
+        if (keyword != null && !keyword.isBlank()) {
+            qw.like(Medicine::getName, keyword.trim());
         }
         return Result.ok(medicineMapper.selectPage(new Page<>(page, size), qw));
     }

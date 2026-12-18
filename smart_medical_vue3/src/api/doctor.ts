@@ -23,6 +23,9 @@ export const doctorApi = {
   updateMedicalRecord: (id: number, data: any) => api.put(`/doctor/medical-records/${id}`, data),
   getMedicalRecord: (appointmentId: number) => api.get(`/doctor/medical-records/${appointmentId}`),
   createPrescription: (data: any) => api.post('/doctor/prescriptions', data),
+  updatePrescription: (id: number, data: any) => api.put(`/doctor/prescriptions/${id}`, data),
+  deletePrescription: (id: number) => api.delete(`/doctor/prescriptions/${id}`),
   getPrescriptions: (recordId: number) => api.get(`/doctor/prescriptions/${recordId}`),
+  getPrescriptionOrder: (recordId: number) => api.get(`/doctor/prescriptions/${recordId}/order`),
   searchMedicines: (keyword: string) => api.get('/doctor/medicines', { params: { keyword, page: 1, size: 100 } }),
 }

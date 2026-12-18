@@ -14,6 +14,7 @@ import com.example.smart_medical_system.service.MedicalRecordService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -21,6 +22,8 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class MedicalRecordServiceImpl implements MedicalRecordService {
+    public static final int EDIT_WINDOW_HOURS = 24;
+
     private final MedicalRecordMapper medicalRecordMapper;
     private final AppointmentMapper appointmentMapper;
 
@@ -40,7 +43,12 @@ public class MedicalRecordServiceImpl implements MedicalRecordService {
                 new LambdaQueryWrapper<MedicalRecord>()
                         .eq(MedicalRecord::getAppointmentId, appointmentId)
                         .orderByDesc(MedicalRecord::getCreateTime));
-        return list.isEmpty() ? null : list.get(0);
+        if (list.isEmpty()) {
+            return null;
+        }
+        MedicalRecord record = list.get(0);
+        fillEditWindow(record);
+        return record;
     }
 
     @Override
@@ -55,6 +63,7 @@ public class MedicalRecordServiceImpl implements MedicalRecordService {
         if (!AppointmentStatus.canWriteMedicalRecord(appt.getStatus())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "仅就诊中或已完成的预约可填写病历");
         }
+        validateRecordContent(req);
         Long exists = medicalRecordMapper.selectCount(new LambdaQueryWrapper<MedicalRecord>()
                 .eq(MedicalRecord::getAppointmentId, req.getAppointmentId()));
         if (exists != null && exists > 0) {
@@ -64,12 +73,16 @@ public class MedicalRecordServiceImpl implements MedicalRecordService {
         mr.setAppointmentId(req.getAppointmentId());
         mr.setPatientId(appt.getPatientId());
         mr.setDoctorId(doctorId);
-        mr.setChiefComplaint(req.getChiefComplaint());
-        mr.setPresentIllness(req.getPresentIllness());
-        mr.setPastHistory(req.getPastHistory());
-        mr.setDiagnosis(req.getDiagnosis());
-        mr.setAdvice(req.getAdvice());
+        mr.setChiefComplaint(trimToNull(req.getChiefComplaint()));
+        mr.setPresentIllness(trimToNull(req.getPresentIllness()));
+        mr.setPastHistory(trimToNull(req.getPastHistory()));
+        mr.setDiagnosis(trimToNull(req.getDiagnosis()));
+        mr.setAdvice(trimToNull(req.getAdvice()));
         medicalRecordMapper.insert(mr);
+        if (mr.getCreateTime() == null) {
+            mr.setCreateTime(LocalDateTime.now());
+        }
+        fillEditWindow(mr);
         return mr;
     }
 
@@ -79,17 +92,57 @@ public class MedicalRecordServiceImpl implements MedicalRecordService {
         if (mr == null || !Objects.equals(mr.getDoctorId(), doctorId)) {
             throw new BusinessException(ErrorCode.MEDICAL_RECORD_NOT_FOUND);
         }
-        if (mr.getCreateTime() != null) {
-            LocalDateTime window = mr.getCreateTime().plusHours(24);
-            if (LocalDateTime.now().isAfter(window)) {
-                throw new BusinessException(ErrorCode.MEDICAL_RECORD_EDIT_EXPIRED);
-            }
+        validateRecordContent(req);
+        if (isEditWindowExpired(mr)) {
+            throw new BusinessException(ErrorCode.MEDICAL_RECORD_EDIT_EXPIRED);
         }
-        mr.setChiefComplaint(req.getChiefComplaint());
-        mr.setPresentIllness(req.getPresentIllness());
-        mr.setPastHistory(req.getPastHistory());
-        mr.setDiagnosis(req.getDiagnosis());
-        mr.setAdvice(req.getAdvice());
+        mr.setChiefComplaint(trimToNull(req.getChiefComplaint()));
+        mr.setPresentIllness(trimToNull(req.getPresentIllness()));
+        mr.setPastHistory(trimToNull(req.getPastHistory()));
+        mr.setDiagnosis(trimToNull(req.getDiagnosis()));
+        mr.setAdvice(trimToNull(req.getAdvice()));
         medicalRecordMapper.updateById(mr);
+    }
+
+    private void validateRecordContent(MedicalRecordRequest req) {
+        if (req == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "病历内容不能为空");
+        }
+        boolean hasChiefComplaint = req.getChiefComplaint() != null && !req.getChiefComplaint().isBlank();
+        boolean hasDiagnosis = req.getDiagnosis() != null && !req.getDiagnosis().isBlank();
+        if (!hasChiefComplaint && !hasDiagnosis) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少填写主诉或临床诊断");
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    public static boolean isEditWindowExpired(MedicalRecord mr) {
+        if (mr == null || mr.getCreateTime() == null) {
+            return false;
+        }
+        LocalDateTime deadline = mr.getCreateTime().plusHours(EDIT_WINDOW_HOURS);
+        return LocalDateTime.now().isAfter(deadline);
+    }
+
+    public static void fillEditWindow(MedicalRecord mr) {
+        if (mr == null) {
+            return;
+        }
+        if (mr.getCreateTime() == null) {
+            mr.setEditDeadline(null);
+            mr.setEditable(true);
+            mr.setRemainingEditSeconds(null);
+            return;
+        }
+        LocalDateTime deadline = mr.getCreateTime().plusHours(EDIT_WINDOW_HOURS);
+        long remaining = Duration.between(LocalDateTime.now(), deadline).getSeconds();
+        mr.setEditDeadline(deadline);
+        mr.setEditable(remaining > 0);
+        mr.setRemainingEditSeconds(Math.max(0L, remaining));
     }
 }

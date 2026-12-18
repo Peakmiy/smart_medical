@@ -9,12 +9,15 @@ export interface RealtimeNotificationEvent {
     | 'APPOINTMENT_CANCELLED'
     | 'APPOINTMENT_CONFIRMED'
     | 'APPOINTMENT_COMPLETED'
+    | 'PRESCRIPTION_DISPENSED'
     | 'SCHEDULE_SUSPENDED'
     | 'SCHEDULE_UPDATED'
     | string
   appointmentId?: number
   consultationId?: number
   scheduleId?: number
+  recordId?: number
+  orderId?: number
   status?: string
   title?: string
   message?: string

@@ -52,28 +52,109 @@
         </div>
       </section>
 
-      <!-- 右侧：电子处方列表 -->
+      <!-- 右侧：电子处方列表与缴费取药闭环 -->
       <aside class="prescription-card sm-surface-card">
         <div class="card-section-head">
           <div class="section-icon rx">Rx</div>
-          <div>
+          <div class="section-head-main">
             <h2>电子处方明细</h2>
             <p>共 {{ prescriptions.length }} 项用药记录</p>
           </div>
+          <el-tag
+            v-if="prescriptionOrder && prescriptions.length"
+            :type="orderStatusTagType(prescriptionOrder.status)"
+            effect="light"
+            size="default"
+          >
+            {{ orderStatusLabel(prescriptionOrder.status) }}
+          </el-tag>
         </div>
 
         <div v-if="prescriptions.length" class="rx-list">
           <div v-for="(p, idx) in prescriptions" :key="p.id || idx" class="rx-item">
             <div class="rx-top">
               <span class="rx-name">{{ p.medicineName || `药品 #${p.medicineId}` }}</span>
-              <span v-if="p.days" class="sm-badge sm-badge-primary">{{ p.days }} 天疗程</span>
+              <div class="rx-top-right">
+                <span v-if="p.days" class="sm-badge sm-badge-primary">{{ p.days }} 天疗程</span>
+                <span class="rx-subtotal">
+                  {{ formatMoney(p.subtotal ?? ((p.unitPrice ?? 0) * (p.quantity ?? 1))) }}
+                </span>
+              </div>
             </div>
             <div class="rx-tags">
+              <span class="rx-meta-chip">数量：{{ p.quantity ?? 1 }}</span>
+              <span v-if="p.unitPrice != null" class="rx-meta-chip">单价：{{ formatMoney(p.unitPrice) }}</span>
               <span v-if="p.dosage" class="rx-meta-chip">用量：{{ p.dosage }}</span>
               <span v-if="p.usageMethod" class="rx-meta-chip">用法：{{ p.usageMethod }}</span>
               <span v-if="p.specification" class="rx-meta-chip">规格：{{ p.specification }}</span>
             </div>
             <div v-if="p.notes" class="rx-notes">备注：{{ p.notes }}</div>
+          </div>
+
+          <!-- 处方结算与药房履约面板 -->
+          <div v-if="prescriptionOrder" class="fulfillment-box" :class="`is-${String(prescriptionOrder.status || 'UNPAID').toLowerCase()}`">
+            <div class="fulfillment-amount-row">
+              <span>处方合计金额</span>
+              <strong class="fulfillment-total">{{ formatMoney(prescriptionOrder.totalAmount) }}</strong>
+            </div>
+
+            <!-- 待缴费态 -->
+            <template v-if="prescriptionOrder.status === 'UNPAID'">
+              <div v-if="prescriptionOrder.refundStatus === 'REFUNDED'" class="fulfillment-tip is-info">
+                该处方单已于 {{ formatTime(prescriptionOrder.refundTime) }} 完成退费，确认明细后可重新缴费。
+              </div>
+
+              <div v-if="prescriptionOrder.canPay" class="fulfillment-actions">
+                <el-button type="primary" size="large" style="width: 100%" @click="cashierVisible = true">
+                  立即缴费结算 {{ formatMoney(prescriptionOrder.totalAmount) }}
+                </el-button>
+              </div>
+              <div v-else class="fulfillment-tip is-warn">
+                当前问诊仍在进行中，请等待医生确认「完成问诊」后开放处方缴费与取药码生成。
+              </div>
+            </template>
+
+            <!-- 已缴费待取药态 -->
+            <template v-else-if="prescriptionOrder.status === 'PAID'">
+              <div class="pickup-card">
+                <div>
+                  <div class="pickup-k">药房取药核销码</div>
+                  <div class="pickup-code">{{ prescriptionOrder.pickupCode }}</div>
+                </div>
+                <el-button size="small" plain @click="copyPickupCode(prescriptionOrder.pickupCode)">
+                  复制取药码
+                </el-button>
+              </div>
+              <div class="fulfillment-meta">
+                <div><span>支付方式</span><strong>{{ formatPayMethodLabel(prescriptionOrder.payMethod, prescriptionOrder.payMethodLabel) }}</strong></div>
+                <div v-if="prescriptionOrder.payTime"><span>缴费时间</span><strong>{{ formatTime(prescriptionOrder.payTime) }}</strong></div>
+                <div v-if="prescriptionOrder.payTradeNo"><span>交易流水号</span><strong class="mono-sm">{{ prescriptionOrder.payTradeNo }}</strong></div>
+              </div>
+              <div class="fulfillment-actions">
+                <el-button
+                  plain
+                  type="danger"
+                  size="small"
+                  :loading="refunding"
+                  @click="handleRefund"
+                >
+                  发药前申请退费
+                </el-button>
+              </div>
+            </template>
+
+            <!-- 已发药态 -->
+            <template v-else-if="prescriptionOrder.status === 'DISPENSED'">
+              <div class="dispensed-banner">
+                <strong>已完成药房核销发药</strong>
+                <span>请遵医嘱按时按量服药，如有不良反应请及时复诊。</span>
+              </div>
+              <div class="fulfillment-meta">
+                <div v-if="prescriptionOrder.pickupCode"><span>核销取药码</span><strong class="mono-sm">{{ prescriptionOrder.pickupCode }}</strong></div>
+                <div v-if="prescriptionOrder.dispenseTime"><span>发药时间</span><strong>{{ formatTime(prescriptionOrder.dispenseTime) }}</strong></div>
+                <div><span>支付方式</span><strong>{{ formatPayMethodLabel(prescriptionOrder.payMethod, prescriptionOrder.payMethodLabel) }}</strong></div>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -86,14 +167,26 @@
         <el-button type="primary" @click="router.push('/patient/appointments')">返回我的预约</el-button>
       </el-empty>
     </div>
+
+    <PrescriptionCashierDialog
+      v-model="cashierVisible"
+      :order="prescriptionOrder"
+      :item-count="prescriptions.length"
+      @paid="onOrderPaid"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Printer } from '@element-plus/icons-vue'
+import { showApiError } from '@/api'
 import { patientApi } from '@/api/patient'
+import { formatMoney, formatPayMethodLabel } from '@/utils/payment'
+import { subscribeNotifications } from '@/utils/notificationSocket'
+import PrescriptionCashierDialog from '@/components/PrescriptionCashierDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -101,9 +194,90 @@ const appointmentId = Number(route.params.appointmentId)
 
 const record = ref<any>(null)
 const prescriptions = ref<any[]>([])
+const prescriptionOrder = ref<any | null>(null)
 const loading = ref(true)
+const cashierVisible = ref(false)
+const refunding = ref(false)
 
 let savedTitle: string | null = null
+let unsubscribe: (() => void) | null = null
+
+function orderStatusLabel(status?: string) {
+  if (status === 'DISPENSED') return '已发药'
+  if (status === 'PAID') return '已缴费待取药'
+  return '待缴费'
+}
+
+function orderStatusTagType(status?: string) {
+  if (status === 'DISPENSED') return 'success'
+  if (status === 'PAID') return 'warning'
+  return 'info'
+}
+
+async function copyPickupCode(code?: string) {
+  if (!code) return
+  try {
+    await navigator.clipboard.writeText(code)
+    ElMessage.success('取药码已复制到剪贴板')
+  } catch {
+    ElMessage.info(`取药码：${code}`)
+  }
+}
+
+async function loadAll(silent = false) {
+  if (!silent) loading.value = true
+  try {
+    const r = await patientApi.getMedicalRecord(appointmentId)
+    record.value = r.data
+    if (r.data && r.data.id) {
+      const [r2, orderRes] = await Promise.all([
+        patientApi.getPrescriptions(r.data.id),
+        patientApi.getPrescriptionOrder(r.data.id).catch(() => ({ data: null }))
+      ])
+      prescriptions.value = Array.isArray(r2.data) ? r2.data : (r2.data?.records || [])
+      prescriptionOrder.value = orderRes?.data || null
+    } else {
+      prescriptions.value = []
+      prescriptionOrder.value = null
+    }
+  } catch (e) {
+    console.error('加载病历失败', e)
+    if (!silent) record.value = null
+  } finally {
+    if (!silent) loading.value = false
+  }
+}
+
+function onOrderPaid(updated: any) {
+  prescriptionOrder.value = updated
+  loadAll(true)
+}
+
+async function handleRefund() {
+  if (!record.value?.id) return
+  try {
+    await ElMessageBox.confirm(
+      '确认在药房发药前申请处方退费吗？退费后原取药码将失效，药费将模拟原路退回并释放药品库存。',
+      '处方退费确认',
+      {
+        confirmButtonText: '确认退费',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+    refunding.value = true
+    const res = await patientApi.refundPrescriptionOrder(record.value.id)
+    prescriptionOrder.value = res.data || null
+    ElMessage.success('退费成功，药费已原路退回')
+    await loadAll(true)
+  } catch (e: any) {
+    if (e !== 'cancel' && e !== 'close') {
+      showApiError(e, '退费失败')
+    }
+  } finally {
+    refunding.value = false
+  }
+}
 
 function formatTime(t: any) {
   if (!t) return '-'
@@ -156,22 +330,20 @@ function printPage() {
 onMounted(async () => {
   window.addEventListener('beforeprint', applyPrintTitle)
   window.addEventListener('afterprint', restorePrintTitle)
-  try {
-    const r = await patientApi.getMedicalRecord(appointmentId)
-    record.value = r.data
-    if (r.data && r.data.id) {
-      const r2 = await patientApi.getPrescriptions(r.data.id)
-      prescriptions.value = Array.isArray(r2.data) ? r2.data : (r2.data?.records || [])
+  await loadAll()
+  unsubscribe = subscribeNotifications('PATIENT', evt => {
+    if (
+      evt.event === 'APPOINTMENT_COMPLETED' ||
+      evt.event === 'PRESCRIPTION_DISPENSED'
+    ) {
+      loadAll(true)
     }
-  } catch (e) {
-    console.error('加载病历失败', e)
-    record.value = null
-  } finally {
-    loading.value = false
-  }
+  })
 })
 
 onBeforeUnmount(() => {
+  unsubscribe?.()
+  unsubscribe = null
   window.removeEventListener('beforeprint', applyPrintTitle)
   window.removeEventListener('afterprint', restorePrintTitle)
   restorePrintTitle()
@@ -208,6 +380,11 @@ onBeforeUnmount(() => {
   padding-bottom: 18px;
   margin-bottom: 20px;
   border-bottom: 1px solid var(--sm-border-light);
+}
+
+.section-head-main {
+  flex: 1;
+  min-width: 0;
 }
 
 .section-icon {
@@ -297,6 +474,149 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.rx-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rx-subtotal {
+  font-family: var(--sm-font-mono, monospace);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sm-primary);
+}
+
+.fulfillment-box {
+  margin-top: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--sm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fulfillment-box.is-paid {
+  background: #f0fdfa;
+  border-color: rgba(10, 79, 92, 0.25);
+}
+
+.fulfillment-box.is-dispensed {
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.fulfillment-amount-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13.5px;
+  color: var(--sm-text-secondary);
+}
+
+.fulfillment-total {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--sm-primary);
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.fulfillment-tip {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.fulfillment-tip.is-warn {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.2);
+}
+
+.fulfillment-tip.is-info {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.16);
+}
+
+.pickup-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px dashed rgba(10, 79, 92, 0.35);
+}
+
+.pickup-k {
+  font-size: 11.5px;
+  color: var(--sm-text-muted);
+}
+
+.pickup-code {
+  margin-top: 2px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: var(--sm-primary);
+  font-family: var(--sm-font-mono, monospace);
+}
+
+.fulfillment-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.fulfillment-meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fulfillment-meta span {
+  color: var(--sm-text-muted);
+}
+
+.fulfillment-meta strong {
+  color: var(--sm-text);
+  font-weight: 600;
+}
+
+.fulfillment-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dispensed-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  color: #065f46;
+  font-size: 13px;
+}
+
+.dispensed-banner span {
+  font-size: 12px;
+  color: #047857;
+}
+
+.mono-sm {
+  font-family: var(--sm-font-mono, monospace);
+  font-size: 12px;
 }
 
 .rx-name {

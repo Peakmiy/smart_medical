@@ -4,9 +4,11 @@ import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.entity.Appointment;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.entity.PrescriptionOrder;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.PeriodEnum;
+import com.example.smart_medical_system.enums.PrescriptionOrderStatus;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
@@ -179,6 +181,29 @@ public class RealtimeNotificationServiceImpl implements RealtimeNotificationServ
             payload.put("scheduleId", schedule.getId());
         }
         pushAfterCommit(AuthContext.ROLE_DOCTOR, schedule.getDoctorId(), payload);
+    }
+
+    @Override
+    public void notifyPatientPrescriptionDispensed(PrescriptionOrder order) {
+        if (order == null || order.getPatientId() == null) return;
+        String codePart = (order.getPickupCode() != null && !order.getPickupCode().isBlank())
+                ? "（取药码 " + order.getPickupCode() + "）"
+                : "";
+        Map<String, Object> payload = buildEvent(
+                "PRESCRIPTION_DISPENSED",
+                order.getAppointmentId(),
+                null,
+                PrescriptionOrderStatus.DISPENSED.getCode(),
+                "处方已完成发药",
+                String.format("您的处方单%s已由药房核销发药，请按医嘱规范用药", codePart)
+        );
+        if (order.getRecordId() != null) {
+            payload.put("recordId", order.getRecordId());
+        }
+        if (order.getId() != null) {
+            payload.put("orderId", order.getId());
+        }
+        pushAfterCommit(AuthContext.ROLE_PATIENT, order.getPatientId(), payload);
     }
 
     private void pushAfterCommit(String role, Long userId, Map<String, Object> payload) {

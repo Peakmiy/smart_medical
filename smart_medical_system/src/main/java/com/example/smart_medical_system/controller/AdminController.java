@@ -1,6 +1,7 @@
 package com.example.smart_medical_system.controller;
 
 import com.example.smart_medical_system.common.Result;
+import com.example.smart_medical_system.config.AuthContext;
 import com.example.smart_medical_system.dto.AdminDepartmentRequest;
 import com.example.smart_medical_system.dto.AdminDoctorRequest;
 import com.example.smart_medical_system.dto.AdminLoginRequest;
@@ -12,6 +13,7 @@ import com.example.smart_medical_system.service.AdminService;
 import com.example.smart_medical_system.service.AdminStatisticsService;
 import com.example.smart_medical_system.service.AppointmentStockService;
 import com.example.smart_medical_system.service.DoctorService;
+import com.example.smart_medical_system.service.PrescriptionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -28,6 +30,7 @@ public class AdminController {
     private final AdminStatisticsService adminStatisticsService;
     private final DoctorService doctorService;
     private final AppointmentStockService appointmentStockService;
+    private final PrescriptionService prescriptionService;
 
     @PostMapping("/login")
     public Result<?> login(@Valid @RequestBody AdminLoginRequest req) {
@@ -99,8 +102,9 @@ public class AdminController {
     @GetMapping("/medicines")
     public Result<?> listMedicines(@RequestParam(defaultValue = "1") int page,
                                     @RequestParam(defaultValue = "20") int size,
-                                    @RequestParam(required = false) String keyword) {
-        return Result.ok(adminService.listMedicines(page, size, keyword));
+                                    @RequestParam(required = false) String keyword,
+                                    @RequestParam(required = false) Integer status) {
+        return Result.ok(adminService.listMedicines(page, size, keyword, status));
     }
 
     @PostMapping("/medicines")
@@ -114,10 +118,34 @@ public class AdminController {
         return Result.ok();
     }
 
+    @PutMapping("/medicines/{id}/status")
+    public Result<?> toggleMedicineStatus(@PathVariable Long id) {
+        adminService.toggleMedicineStatus(id);
+        return Result.ok();
+    }
+
     @DeleteMapping("/medicines/{id}")
     public Result<?> deleteMedicine(@PathVariable Long id) {
         adminService.deleteMedicine(id);
         return Result.ok();
+    }
+
+    @GetMapping("/prescription-orders")
+    public Result<?> listPrescriptionOrders(@RequestParam(required = false) String status,
+                                            @RequestParam(required = false) String keyword,
+                                            @RequestParam(defaultValue = "1") int page,
+                                            @RequestParam(defaultValue = "20") int size) {
+        return Result.ok(prescriptionService.listOrdersForAdmin(status, keyword, page, size));
+    }
+
+    @GetMapping("/prescription-orders/{id}")
+    public Result<?> getPrescriptionOrderDetail(@PathVariable Long id) {
+        return Result.ok(prescriptionService.getOrderDetailForAdmin(id));
+    }
+
+    @PutMapping("/prescription-orders/{id}/dispense")
+    public Result<?> dispensePrescriptionOrder(@PathVariable Long id) {
+        return Result.ok(prescriptionService.dispenseOrder(id, AuthContext.getCurrentUserId()));
     }
 
     @GetMapping("/schedules")

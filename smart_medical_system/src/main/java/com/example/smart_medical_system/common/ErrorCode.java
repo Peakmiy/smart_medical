@@ -55,7 +55,12 @@ public enum ErrorCode {
     MEDICAL_RECORD_NOT_FOUND(6000, HttpStatus.NOT_FOUND, "病历不存在"),
     MEDICAL_RECORD_EDIT_EXPIRED(6001, HttpStatus.BAD_REQUEST, "病历已超过可编辑时间"),
     MEDICAL_RECORD_DATA_CORRUPTED(6002, HttpStatus.INTERNAL_SERVER_ERROR, "病历数据异常，请联系管理员"),
+    MEDICAL_RECORD_REQUIRED(6003, HttpStatus.BAD_REQUEST, "请先填写并保存电子病历后再完成问诊"),
     PRESCRIPTION_NOT_FOUND(6100, HttpStatus.NOT_FOUND, "处方不存在"),
+    PRESCRIPTION_ORDER_NOT_FOUND(6101, HttpStatus.NOT_FOUND, "处方结算单不存在"),
+    PRESCRIPTION_LOCKED(6102, HttpStatus.BAD_REQUEST, "处方已缴费或已发药，无法修改或删除"),
+    MEDICINE_OUT_OF_STOCK(6103, HttpStatus.CONFLICT, "药品库存不足"),
+    MEDICINE_OFF_SHELF(6104, HttpStatus.BAD_REQUEST, "该药品已下架，暂不可开具"),
 
     // 管理员
     ADMIN_NOT_FOUND(7100, HttpStatus.NOT_FOUND, "管理员不存在");

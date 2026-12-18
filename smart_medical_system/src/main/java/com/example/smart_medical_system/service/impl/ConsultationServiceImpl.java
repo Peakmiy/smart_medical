@@ -47,6 +47,7 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final DepartmentCacheService departmentCacheService;
     private final MedicalRecordMapper medicalRecordMapper;
     private final PrescriptionMapper prescriptionMapper;
+    private final PrescriptionOrderMapper prescriptionOrderMapper;
     private final ConsultationWebSocketHandler wsHandler;
     private final RealtimeNotificationService realtimeNotificationService;
     private final TransactionTemplate transactionTemplate;
@@ -221,6 +222,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         Page<Consultation> result = consultationMapper.selectPage(new Page<>(page, size), qw);
         fillPatientInfo(result.getRecords());
         fillAppointmentInfo(result.getRecords());
+        fillMedicalRecordAndPrescriptionInfo(result.getRecords());
         return result;
     }
 
@@ -293,6 +295,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (!ConsultationStatus.IN_PROGRESS.matches(c.getStatus())) {
             throw new BusinessException(ErrorCode.CONSULTATION_FINISHED);
         }
+        verifyMedicalRecordExistsBeforeFinish(c.getAppointmentId());
         LocalDateTime now = LocalDateTime.now();
         int rows = consultationMapper.update(null, new LambdaUpdateWrapper<Consultation>()
                 .eq(Consultation::getId, consultationId)
@@ -384,6 +387,25 @@ public class ConsultationServiceImpl implements ConsultationService {
                 return existing;
             }
             throw new BusinessException(ErrorCode.CONSULTATION_CREATE_FAILED);
+        }
+    }
+
+    private void verifyMedicalRecordExistsBeforeFinish(Long appointmentId) {
+        if (appointmentId == null) {
+            throw new BusinessException(ErrorCode.MEDICAL_RECORD_REQUIRED);
+        }
+        List<MedicalRecord> records = medicalRecordMapper.selectList(
+                new LambdaQueryWrapper<MedicalRecord>()
+                        .eq(MedicalRecord::getAppointmentId, appointmentId)
+                        .orderByDesc(MedicalRecord::getCreateTime));
+        if (records == null || records.isEmpty()) {
+            throw new BusinessException(ErrorCode.MEDICAL_RECORD_REQUIRED);
+        }
+        MedicalRecord latest = records.get(0);
+        boolean hasChiefComplaint = latest.getChiefComplaint() != null && !latest.getChiefComplaint().isBlank();
+        boolean hasDiagnosis = latest.getDiagnosis() != null && !latest.getDiagnosis().isBlank();
+        if (!hasChiefComplaint && !hasDiagnosis) {
+            throw new BusinessException(ErrorCode.MEDICAL_RECORD_REQUIRED, "请至少填写主诉或临床诊断并保存电子病历后再完成问诊");
         }
     }
 
@@ -562,13 +584,36 @@ public class ConsultationServiceImpl implements ConsultationService {
             }
         }
 
+        Map<Long, PrescriptionOrder> orderMap = new HashMap<>();
+        if (!recordIds.isEmpty() && prescriptionOrderMapper != null) {
+            List<PrescriptionOrder> orders = prescriptionOrderMapper.selectList(
+                    new LambdaQueryWrapper<PrescriptionOrder>()
+                            .in(PrescriptionOrder::getRecordId, recordIds));
+            if (orders != null) {
+                for (PrescriptionOrder po : orders) {
+                    if (po != null && po.getRecordId() != null) {
+                        orderMap.put(po.getRecordId(), po);
+                    }
+                }
+            }
+        }
+
         for (Consultation c : list) {
             MedicalRecord mr = c.getAppointmentId() == null ? null : recordMap.get(c.getAppointmentId());
             if (mr != null) {
                 c.setHasMedicalRecord(true);
                 c.setChiefComplaint(mr.getChiefComplaint());
                 c.setDiagnosis(mr.getDiagnosis());
-                c.setPrescriptionCount(mr.getId() == null ? 0 : prescriptionCountMap.getOrDefault(mr.getId(), 0));
+                int rxCount = mr.getId() == null ? 0 : prescriptionCountMap.getOrDefault(mr.getId(), 0);
+                c.setPrescriptionCount(rxCount);
+                PrescriptionOrder po = mr.getId() == null ? null : orderMap.get(mr.getId());
+                if (po != null) {
+                    c.setPrescriptionOrderStatus(po.getStatus());
+                    c.setPrescriptionTotalAmount(po.getTotalAmount());
+                    c.setPrescriptionPickupCode(po.getPickupCode());
+                } else if (rxCount > 0) {
+                    c.setPrescriptionOrderStatus("UNPAID");
+                }
             } else {
                 c.setHasMedicalRecord(false);
                 c.setPrescriptionCount(0);

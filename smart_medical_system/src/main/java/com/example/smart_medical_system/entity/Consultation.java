@@ -47,4 +47,10 @@ public class Consultation {
     private Boolean hasMedicalRecord;
     @TableField(exist = false)
     private Integer prescriptionCount;
+    @TableField(exist = false)
+    private String prescriptionOrderStatus;
+    @TableField(exist = false)
+    private java.math.BigDecimal prescriptionTotalAmount;
+    @TableField(exist = false)
+    private String prescriptionPickupCode;
 }

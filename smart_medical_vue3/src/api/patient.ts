@@ -48,6 +48,9 @@ export const patientApi = {
   getConsultationByAppointment: (appointmentId: number) => api.get(`/consultations/by-appointment/${appointmentId}`),
   getMedicalRecord: (appointmentId: number) => api.get(`/medical-records/${appointmentId}`),
   getPrescriptions: (recordId: number) => api.get(`/prescriptions/${recordId}`),
+  getPrescriptionOrder: (recordId: number) => api.get(`/prescriptions/${recordId}/order`),
+  payPrescriptionOrder: (recordId: number, data?: { payMethod?: string }) => api.put(`/prescriptions/${recordId}/pay`, data || {}),
+  refundPrescriptionOrder: (recordId: number) => api.put(`/prescriptions/${recordId}/refund`),
   aiTriage: (symptoms: string, sessionId?: number) => api.post('/ai/triage', { symptoms, sessionId }),
   // 会话管理（每个会话独立保留上下文）
   createAiSession: () => api.post('/ai/triage/sessions', {}),

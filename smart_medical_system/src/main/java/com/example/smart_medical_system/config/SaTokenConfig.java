@@ -78,9 +78,15 @@ public class SaTokenConfig implements WebMvcConfigurer {
             SaRouter.match("/api/ai/**")
                     .check(r -> StpUtil.checkRole(AuthContext.ROLE_PATIENT))
                     .stop();
-            // 患者专属预约与问诊列表接口，防止跨角色 ID 碰撞越权
-            SaRouter.match("/api/appointments", "/api/appointments/*/pay", "/api/appointments/*/cancel", "/api/consultations")
-                    .check(r -> StpUtil.checkRole(AuthContext.ROLE_PATIENT))
+            // 患者专属预约、问诊与处方结算/退费接口，防止跨角色 ID 碰撞越权
+            SaRouter.match(
+                    "/api/appointments",
+                    "/api/appointments/*/pay",
+                    "/api/appointments/*/cancel",
+                    "/api/consultations",
+                    "/api/prescriptions/*/pay",
+                    "/api/prescriptions/*/refund"
+            ).check(r -> StpUtil.checkRole(AuthContext.ROLE_PATIENT))
                     .stop();
             SaRouter.match(
                     "/api/appointments/**",

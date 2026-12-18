@@ -162,6 +162,8 @@ CREATE TABLE medicine (
     specification VARCHAR(100) COMMENT '规格',
     manufacturer VARCHAR(200) COMMENT '生产厂家',
     reference_price DECIMAL(10,2) COMMENT '参考价格',
+    stock INT NOT NULL DEFAULT 100 COMMENT '库存数量（盒/瓶/支）',
+    status TINYINT NOT NULL DEFAULT 1 COMMENT '状态：0-下架 1-上架',
     create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
     update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='药品库表';
@@ -178,11 +180,46 @@ CREATE TABLE prescription (
     dosage VARCHAR(50) COMMENT '用量',
     usage_method VARCHAR(100) COMMENT '用法',
     days INT COMMENT '天数',
+    quantity INT NOT NULL DEFAULT 1 COMMENT '开药数量（盒/瓶/支）',
+    unit_price DECIMAL(10,2) NOT NULL DEFAULT 0.00 COMMENT '开方单价快照（元）',
+    subtotal DECIMAL(10,2) NOT NULL DEFAULT 0.00 COMMENT '小计金额（元，单价×数量）',
     notes VARCHAR(500) COMMENT '注意事项',
     create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
+    update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',
     FOREIGN KEY (record_id) REFERENCES medical_record(id),
     FOREIGN KEY (medicine_id) REFERENCES medicine(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='处方表';
+
+-- ============================================================
+-- 处方结算与发药单表（按病历聚合）
+-- ============================================================
+CREATE TABLE prescription_order (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '处方单ID',
+    record_id BIGINT NOT NULL COMMENT '病历ID',
+    appointment_id BIGINT NOT NULL COMMENT '预约ID',
+    patient_id BIGINT NOT NULL COMMENT '患者ID',
+    doctor_id BIGINT NOT NULL COMMENT '医生ID',
+    total_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00 COMMENT '处方总金额（元）',
+    status VARCHAR(20) NOT NULL DEFAULT 'UNPAID' COMMENT '状态：UNPAID-待缴费 PAID-已缴费待取药 DISPENSED-已发药',
+    pay_method VARCHAR(20) COMMENT '支付方式：WECHAT-微信支付 ALIPAY-支付宝 MEDICAL_INSURANCE-医保个人账户 FREE-免支付',
+    pay_trade_no VARCHAR(64) COMMENT '模拟支付交易流水号',
+    pay_time DATETIME COMMENT '支付时间',
+    refund_status VARCHAR(20) NOT NULL DEFAULT 'NONE' COMMENT '退款状态：NONE-未退款 REFUNDED-已退款',
+    refund_time DATETIME COMMENT '退款时间',
+    pickup_code VARCHAR(32) COMMENT '取药核销码（缴费后生成）',
+    dispense_time DATETIME COMMENT '发药时间',
+    dispensed_by BIGINT COMMENT '发药操作管理员ID',
+    create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
+    update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',
+    UNIQUE KEY uk_prescription_order_record (record_id),
+    UNIQUE KEY uk_prescription_order_pickup_code (pickup_code),
+    KEY idx_prescription_order_status (status),
+    KEY idx_prescription_order_patient (patient_id),
+    FOREIGN KEY (record_id) REFERENCES medical_record(id),
+    FOREIGN KEY (appointment_id) REFERENCES appointment(id),
+    FOREIGN KEY (patient_id) REFERENCES patient(id),
+    FOREIGN KEY (doctor_id) REFERENCES doctor(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='处方结算与发药单表';
 
 -- ============================================================
 -- 管理员表

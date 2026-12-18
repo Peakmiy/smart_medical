@@ -21,4 +21,10 @@ public class MedicalRecord {
     private LocalDateTime createTime;
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
+    @TableField(exist = false)
+    private LocalDateTime editDeadline;
+    @TableField(exist = false)
+    private Boolean editable;
+    @TableField(exist = false)
+    private Long remainingEditSeconds;
 }

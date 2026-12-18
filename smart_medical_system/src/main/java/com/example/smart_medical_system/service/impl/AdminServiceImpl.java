@@ -25,6 +25,7 @@ import com.example.smart_medical_system.entity.Department;
 import com.example.smart_medical_system.entity.Doctor;
 import com.example.smart_medical_system.entity.Medicine;
 import com.example.smart_medical_system.entity.Patient;
+import com.example.smart_medical_system.entity.Prescription;
 import com.example.smart_medical_system.entity.Schedule;
 import com.example.smart_medical_system.enums.AppointmentStatus;
 import com.example.smart_medical_system.enums.GenderEnum;
@@ -35,6 +36,7 @@ import com.example.smart_medical_system.mapper.DepartmentMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.MedicineMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
+import com.example.smart_medical_system.mapper.PrescriptionMapper;
 import com.example.smart_medical_system.mapper.ScheduleMapper;
 import com.example.smart_medical_system.service.AdminService;
 import com.example.smart_medical_system.service.AppointmentStockService;
@@ -67,6 +69,7 @@ public class AdminServiceImpl implements AdminService {
     private final DoctorMapper doctorMapper;
     private final PatientMapper patientMapper;
     private final MedicineMapper medicineMapper;
+    private final PrescriptionMapper prescriptionMapper;
     private final AppointmentMapper appointmentMapper;
     private final ScheduleMapper scheduleMapper;
     private final PasswordEncoder passwordEncoder;
@@ -245,11 +248,23 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public Medicine addMedicine(AdminMedicineRequest req) {
+        int stock = req.getStock() == null ? 100 : req.getStock();
+        if (stock < 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "库存数量不能为负数");
+        }
+        int status = req.getStatus() == null ? 1 : req.getStatus();
+        if (status != 0 && status != 1) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "药品状态仅支持 0（下架）或 1（上架）");
+        }
         Medicine m = new Medicine();
         m.setName(req.getName().trim());
         m.setSpecification(req.getSpecification() == null ? null : req.getSpecification().trim());
         m.setManufacturer(req.getManufacturer() == null ? null : req.getManufacturer().trim());
-        m.setReferencePrice(req.getReferencePrice());
+        m.setReferencePrice(req.getReferencePrice() == null
+                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                : req.getReferencePrice().setScale(2, RoundingMode.HALF_UP));
+        m.setStock(stock);
+        m.setStatus(status);
         medicineMapper.insert(m);
         return m;
     }
@@ -260,24 +275,71 @@ public class AdminServiceImpl implements AdminService {
         if (existing == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "药品不存在");
         }
+        if (req.getStock() != null && req.getStock() < 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "库存数量不能为负数");
+        }
+        if (req.getStatus() != null && req.getStatus() != 0 && req.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "药品状态仅支持 0（下架）或 1（上架）");
+        }
         Medicine m = new Medicine();
         m.setId(id);
         m.setName(req.getName().trim());
         m.setSpecification(req.getSpecification() == null ? null : req.getSpecification().trim());
         m.setManufacturer(req.getManufacturer() == null ? null : req.getManufacturer().trim());
-        m.setReferencePrice(req.getReferencePrice());
+        m.setReferencePrice(req.getReferencePrice() == null
+                ? existing.getReferencePrice()
+                : req.getReferencePrice().setScale(2, RoundingMode.HALF_UP));
+        if (req.getStock() != null) {
+            m.setStock(req.getStock());
+        }
+        if (req.getStatus() != null) {
+            m.setStatus(req.getStatus());
+        }
+        medicineMapper.updateById(m);
+    }
+
+    @Override
+    public void toggleMedicineStatus(Long id) {
+        Medicine m = medicineMapper.selectById(id);
+        if (m == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "药品不存在");
+        }
+        m.setStatus(Integer.valueOf(1).equals(m.getStatus()) ? 0 : 1);
         medicineMapper.updateById(m);
     }
 
     @Override
     public void deleteMedicine(Long id) {
+        Medicine existing = medicineMapper.selectById(id);
+        if (existing == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "药品不存在");
+        }
+        Long usedCount = prescriptionMapper.selectCount(
+                new LambdaQueryWrapper<Prescription>().eq(Prescription::getMedicineId, id));
+        if (usedCount != null && usedCount > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该药品已被处方引用，无法删除；如需停用请执行下架操作");
+        }
         medicineMapper.deleteById(id);
     }
 
     @Override
     public Page<Medicine> listMedicines(int page, int size, String keyword) {
+        return listMedicines(page, size, keyword, null);
+    }
+
+    @Override
+    public Page<Medicine> listMedicines(int page, int size, String keyword, Integer status) {
         LambdaQueryWrapper<Medicine> qw = new LambdaQueryWrapper<>();
-        if (keyword != null && !keyword.isBlank()) qw.like(Medicine::getName, keyword);
+        if (keyword != null && !keyword.isBlank()) {
+            String trimmed = keyword.trim();
+            qw.and(w -> w.like(Medicine::getName, trimmed)
+                    .or()
+                    .like(Medicine::getManufacturer, trimmed));
+        }
+        if (status != null) {
+            qw.eq(Medicine::getStatus, status);
+        }
+        qw.orderByDesc(Medicine::getStatus).orderByAsc(Medicine::getId);
         return medicineMapper.selectPage(new Page<>(page, size), qw);
     }
 
