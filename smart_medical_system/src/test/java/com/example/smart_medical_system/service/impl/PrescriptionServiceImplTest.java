@@ -30,9 +30,14 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 
@@ -40,8 +45,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -67,6 +74,8 @@ class PrescriptionServiceImplTest {
     private DepartmentCacheService departmentCacheService;
     @Mock
     private RealtimeNotificationService realtimeNotificationService;
+    @Mock
+    private StringRedisTemplate stringRedisTemplate;
 
     @InjectMocks
     private PrescriptionServiceImpl prescriptionService;
@@ -296,6 +305,11 @@ class PrescriptionServiceImplTest {
         order.setDoctorId(30L);
         order.setStatus(PrescriptionOrderStatus.UNPAID.getCode());
 
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.increment(anyString())).thenReturn(1L);
+
         when(medicalRecordMapper.selectById(10L)).thenReturn(mr);
         when(consultationMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(completed));
         when(prescriptionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(item1));
@@ -307,10 +321,104 @@ class PrescriptionServiceImplTest {
 
         PrescriptionOrder paid = prescriptionService.payOrder(10L, 20L, "ALIPAY");
 
+        String todayPrefix = "RX-" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
         assertEquals(PrescriptionOrderStatus.PAID.getCode(), paid.getStatus());
         assertEquals("ALIPAY", paid.getPayMethod());
-        assertNotNull(paid.getPickupCode());
+        assertEquals(todayPrefix + "001", paid.getPickupCode());
         verify(medicineMapper).deductStock(5L, 2);
+        verify(stringRedisTemplate).expire(anyString(), eq(Duration.ofDays(2)));
+    }
+
+    @Test
+    void payOrder_reconcilesPickupSequenceFromDbWhenRedisFlushed() {
+        MedicalRecord mr = activeRecord();
+        Consultation completed = new Consultation();
+        completed.setId(1L);
+        completed.setAppointmentId(100L);
+        completed.setStatus("COMPLETED");
+
+        Prescription item1 = new Prescription();
+        item1.setId(1L);
+        item1.setRecordId(10L);
+        item1.setMedicineId(5L);
+        item1.setMedicineName("阿莫西林胶囊");
+        item1.setQuantity(1);
+        item1.setUnitPrice(new BigDecimal("12.50"));
+        item1.setSubtotal(new BigDecimal("12.50"));
+
+        PrescriptionOrder order = new PrescriptionOrder();
+        order.setId(79L);
+        order.setRecordId(10L);
+        order.setAppointmentId(100L);
+        order.setPatientId(20L);
+        order.setDoctorId(30L);
+        order.setStatus(PrescriptionOrderStatus.UNPAID.getCode());
+
+        String todayPrefix = "RX-" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
+
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.increment(anyString())).thenReturn(1L);
+
+        when(medicalRecordMapper.selectById(10L)).thenReturn(mr);
+        when(consultationMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(completed));
+        when(prescriptionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(item1));
+        when(prescriptionOrderMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
+        when(medicineMapper.deductStock(5L, 1)).thenReturn(1);
+        // 001 已被占用，回源查到数据库最大为 005，应校准生成 006
+        when(prescriptionOrderMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L, 0L);
+        when(prescriptionOrderMapper.selectLatestPickupCodeByPrefix(todayPrefix)).thenReturn(todayPrefix + "005");
+        when(prescriptionOrderMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(prescriptionOrderMapper.selectById(79L)).thenReturn(null);
+
+        PrescriptionOrder paid = prescriptionService.payOrder(10L, 20L, "WECHAT");
+
+        assertEquals(todayPrefix + "006", paid.getPickupCode());
+        verify(valueOps).set(anyString(), eq("6"), eq(Duration.ofDays(2)));
+    }
+
+    @Test
+    void payOrder_fallsBackToDbSequenceWhenRedisUnavailable() {
+        MedicalRecord mr = activeRecord();
+        Consultation completed = new Consultation();
+        completed.setId(1L);
+        completed.setAppointmentId(100L);
+        completed.setStatus("COMPLETED");
+
+        Prescription item1 = new Prescription();
+        item1.setId(1L);
+        item1.setRecordId(10L);
+        item1.setMedicineId(5L);
+        item1.setMedicineName("阿莫西林胶囊");
+        item1.setQuantity(1);
+        item1.setUnitPrice(new BigDecimal("12.50"));
+        item1.setSubtotal(new BigDecimal("12.50"));
+
+        PrescriptionOrder order = new PrescriptionOrder();
+        order.setId(81L);
+        order.setRecordId(10L);
+        order.setAppointmentId(100L);
+        order.setPatientId(20L);
+        order.setDoctorId(30L);
+        order.setStatus(PrescriptionOrderStatus.UNPAID.getCode());
+
+        String todayPrefix = "RX-" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd")) + "-";
+
+        when(stringRedisTemplate.opsForValue()).thenThrow(new RuntimeException("Redis down"));
+        when(medicalRecordMapper.selectById(10L)).thenReturn(mr);
+        when(consultationMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(completed));
+        when(prescriptionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(item1));
+        when(prescriptionOrderMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(order);
+        when(medicineMapper.deductStock(5L, 1)).thenReturn(1);
+        when(prescriptionOrderMapper.selectLatestPickupCodeByPrefix(todayPrefix)).thenReturn(todayPrefix + "009");
+        when(prescriptionOrderMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(prescriptionOrderMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(prescriptionOrderMapper.selectById(81L)).thenReturn(null);
+
+        PrescriptionOrder paid = prescriptionService.payOrder(10L, 20L, "WECHAT");
+
+        assertEquals(todayPrefix + "010", paid.getPickupCode());
     }
 
     @Test

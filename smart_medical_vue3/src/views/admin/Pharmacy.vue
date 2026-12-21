@@ -34,7 +34,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="取药核销码" width="145">
+      <el-table-column label="取药核销码" width="172">
         <template #default="{ row }">
           <span v-if="row.pickupCode" class="pickup-code-pill">{{ row.pickupCode }}</span>
           <span v-else class="muted-text">-</span>

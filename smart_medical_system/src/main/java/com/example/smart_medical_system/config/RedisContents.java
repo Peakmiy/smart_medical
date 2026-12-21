@@ -15,4 +15,5 @@ public class RedisContents {
     public static final String SMS_SEND_DAILY_LIMIT_KEY = "sms:send:daily:";
     public static final String SMS_SEND_IP_LIMIT_KEY = "sms:send:limit:ip:";
     public static final String AI_TRIAGE_RATE_LIMIT_KEY = "ai:triage:ratelimit:";
+    public static final String PRESCRIPTION_PICKUP_SEQ_PREFIX = "rx:pickup:seq:";
 }

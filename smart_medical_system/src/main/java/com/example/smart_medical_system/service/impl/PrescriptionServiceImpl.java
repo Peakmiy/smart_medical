@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.smart_medical_system.common.BusinessException;
 import com.example.smart_medical_system.common.ErrorCode;
 import com.example.smart_medical_system.config.AuthContext;
+import com.example.smart_medical_system.config.RedisContents;
 import com.example.smart_medical_system.dto.PrescriptionRequest;
 import com.example.smart_medical_system.entity.Consultation;
 import com.example.smart_medical_system.entity.Department;
@@ -30,12 +31,15 @@ import com.example.smart_medical_system.service.DepartmentCacheService;
 import com.example.smart_medical_system.service.PrescriptionService;
 import com.example.smart_medical_system.service.RealtimeNotificationService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
@@ -47,14 +51,14 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PrescriptionServiceImpl implements PrescriptionService {
 
     private static final DateTimeFormatter TRADE_TIME_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
-    private static final DateTimeFormatter PICKUP_DATE_FMT = DateTimeFormatter.ofPattern("MMdd");
-    private static final String PICKUP_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final DateTimeFormatter PICKUP_DATE_FMT = DateTimeFormatter.ofPattern("yyMMdd");
+    private static final Duration PICKUP_SEQ_TTL = Duration.ofDays(2);
 
     private final PrescriptionMapper prescriptionMapper;
     private final PrescriptionOrderMapper prescriptionOrderMapper;
@@ -65,6 +69,7 @@ public class PrescriptionServiceImpl implements PrescriptionService {
     private final DoctorMapper doctorMapper;
     private final DepartmentCacheService departmentCacheService;
     private final RealtimeNotificationService realtimeNotificationService;
+    private final StringRedisTemplate stringRedisTemplate;
 
     @Override
     @Transactional
@@ -258,20 +263,32 @@ public class PrescriptionServiceImpl implements PrescriptionService {
 
         LocalDateTime now = LocalDateTime.now();
         String tradeNo = generateTradeNo(order.getId(), now);
-        String pickupCode = generateUniquePickupCode(now);
-
-        int rows = prescriptionOrderMapper.update(null, new LambdaUpdateWrapper<PrescriptionOrder>()
-                .eq(PrescriptionOrder::getId, order.getId())
-                .eq(PrescriptionOrder::getStatus, PrescriptionOrderStatus.UNPAID.getCode())
-                .set(PrescriptionOrder::getTotalAmount, totalAmount)
-                .set(PrescriptionOrder::getStatus, PrescriptionOrderStatus.PAID.getCode())
-                .set(PrescriptionOrder::getPayMethod, resolvedMethod.getCode())
-                .set(PrescriptionOrder::getPayTradeNo, tradeNo)
-                .set(PrescriptionOrder::getPayTime, now)
-                .set(PrescriptionOrder::getRefundStatus, RefundStatus.NONE.getCode())
-                .set(PrescriptionOrder::getRefundTime, null)
-                .set(PrescriptionOrder::getPickupCode, pickupCode)
-                .set(PrescriptionOrder::getUpdateTime, now));
+        String pickupCode = null;
+        int rows = 0;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            pickupCode = generateUniquePickupCode(now);
+            try {
+                rows = prescriptionOrderMapper.update(null, new LambdaUpdateWrapper<PrescriptionOrder>()
+                        .eq(PrescriptionOrder::getId, order.getId())
+                        .eq(PrescriptionOrder::getStatus, PrescriptionOrderStatus.UNPAID.getCode())
+                        .set(PrescriptionOrder::getTotalAmount, totalAmount)
+                        .set(PrescriptionOrder::getStatus, PrescriptionOrderStatus.PAID.getCode())
+                        .set(PrescriptionOrder::getPayMethod, resolvedMethod.getCode())
+                        .set(PrescriptionOrder::getPayTradeNo, tradeNo)
+                        .set(PrescriptionOrder::getPayTime, now)
+                        .set(PrescriptionOrder::getRefundStatus, RefundStatus.NONE.getCode())
+                        .set(PrescriptionOrder::getRefundTime, null)
+                        .set(PrescriptionOrder::getPickupCode, pickupCode)
+                        .set(PrescriptionOrder::getUpdateTime, now));
+                break;
+            } catch (DuplicateKeyException ex) {
+                log.warn("Pickup code collision on update, retrying | orderId={} | pickupCode={} | attempt={}",
+                        order.getId(), pickupCode, attempt + 1);
+                if (attempt == 2) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "取药码生成繁忙，请重试");
+                }
+            }
+        }
         if (rows == 0) {
             throw new BusinessException(ErrorCode.CONFLICT, "处方单状态已变更，请刷新后重试");
         }
@@ -767,21 +784,95 @@ public class PrescriptionServiceImpl implements PrescriptionService {
         return "RXPAY" + TRADE_TIME_FMT.format(now) + String.format("%04d", suffix);
     }
 
+    /**
+     * 生成医院药房窗口号风格的取药码：RX-yyMMdd-NNN（如 RX-261221-001，当日超 999 自动顺延为 4 位）。
+     * 优先使用 Redis 每日原子自增；若 Redis 重启导致序号回退或 Redis 不可用，自动回源数据库当日最大序号校准。
+     */
     private String generateUniquePickupCode(LocalDateTime now) {
         String datePart = PICKUP_DATE_FMT.format(now);
-        for (int attempt = 0; attempt < 8; attempt++) {
-            StringBuilder sb = new StringBuilder("RX").append(datePart);
-            for (int i = 0; i < 4; i++) {
-                sb.append(PICKUP_ALPHABET.charAt(SECURE_RANDOM.nextInt(PICKUP_ALPHABET.length())));
+        String prefix = "RX-" + datePart + "-";
+        String redisKey = RedisContents.PRESCRIPTION_PICKUP_SEQ_PREFIX + datePart;
+
+        Long seq = tryIncrementRedisSequence(redisKey);
+        if (seq != null) {
+            String candidate = formatPickupCode(prefix, seq);
+            if (!isPickupCodeTaken(candidate)) {
+                return candidate;
             }
-            String candidate = sb.toString();
-            Long exists = prescriptionOrderMapper.selectCount(
-                    new LambdaQueryWrapper<PrescriptionOrder>().eq(PrescriptionOrder::getPickupCode, candidate));
-            if (exists == null || exists == 0) {
+            // Redis 重启/清空导致当日序号回退：回源 DB 最大序号校准并同步回 Redis
+            long syncedSeq = Math.max(seq, queryMaxDbSequence(prefix)) + 1;
+            syncRedisSequence(redisKey, syncedSeq);
+            for (int attempt = 0; attempt < 8; attempt++) {
+                String retryCandidate = formatPickupCode(prefix, syncedSeq + attempt);
+                if (!isPickupCodeTaken(retryCandidate)) {
+                    if (attempt > 0) {
+                        syncRedisSequence(redisKey, syncedSeq + attempt);
+                    }
+                    return retryCandidate;
+                }
+            }
+        }
+
+        // Redis 不可用时降级基于数据库当日最大序号顺延
+        long dbBase = queryMaxDbSequence(prefix) + 1;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            String candidate = formatPickupCode(prefix, dbBase + attempt);
+            if (!isPickupCodeTaken(candidate)) {
                 return candidate;
             }
         }
-        return "RX" + TRADE_TIME_FMT.format(now);
+        return prefix + TRADE_TIME_FMT.format(now);
+    }
+
+    private Long tryIncrementRedisSequence(String redisKey) {
+        if (stringRedisTemplate == null) {
+            return null;
+        }
+        try {
+            Long seq = stringRedisTemplate.opsForValue().increment(redisKey);
+            if (seq != null && seq == 1L) {
+                stringRedisTemplate.expire(redisKey, PICKUP_SEQ_TTL);
+            }
+            return seq;
+        } catch (Exception e) {
+            log.warn("Redis pickup sequence increment failed, fallback to DB | key={} | err={}", redisKey, e.getMessage());
+            return null;
+        }
+    }
+
+    private void syncRedisSequence(String redisKey, long seq) {
+        if (stringRedisTemplate == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.opsForValue().set(redisKey, String.valueOf(seq), PICKUP_SEQ_TTL);
+        } catch (Exception e) {
+            log.warn("Redis pickup sequence sync failed | key={} | err={}", redisKey, e.getMessage());
+        }
+    }
+
+    private long queryMaxDbSequence(String prefix) {
+        String latest = prescriptionOrderMapper.selectLatestPickupCodeByPrefix(prefix);
+        if (latest == null || !latest.startsWith(prefix)) {
+            return 0L;
+        }
+        String suffix = latest.substring(prefix.length()).trim();
+        try {
+            long parsed = Long.parseLong(suffix);
+            return Math.max(0L, parsed);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    private boolean isPickupCodeTaken(String candidate) {
+        Long exists = prescriptionOrderMapper.selectCount(
+                new LambdaQueryWrapper<PrescriptionOrder>().eq(PrescriptionOrder::getPickupCode, candidate));
+        return exists != null && exists > 0;
+    }
+
+    private String formatPickupCode(String prefix, long seq) {
+        return prefix + String.format("%03d", seq);
     }
 
     private BigDecimal normalizeMoney(BigDecimal value) {
