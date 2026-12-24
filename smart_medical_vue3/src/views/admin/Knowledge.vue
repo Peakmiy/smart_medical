@@ -84,6 +84,71 @@
       </div>
     </div>
 
+    <!-- 导诊两级缓存监控面板 -->
+    <div class="cache-panel" v-loading="loadingStats">
+      <div class="cache-panel-left">
+        <div class="cache-title-row">
+          <span
+            class="engine-dot"
+            :class="{
+              ok: stats.agentOnline && stats.triageCache?.enabled && stats.triageCache?.redis_connected,
+              warn: stats.agentOnline && stats.triageCache?.enabled && !stats.triageCache?.redis_connected,
+              err: !stats.agentOnline || !stats.triageCache
+            }"
+          ></span>
+          <span class="cache-title">AI 导诊两级缓存（L1 Redis 精确 + L2 Chroma 语义）</span>
+          <el-tag
+            v-if="stats.triageCache"
+            :type="stats.triageCache.redis_connected ? 'success' : 'warning'"
+            size="small"
+            effect="light"
+          >
+            {{ stats.triageCache.redis_connected ? 'Redis + Chroma 就绪' : 'Redis 降级（仅 L2 语义）' }}
+          </el-tag>
+          <el-tag v-if="stats.triageCache" type="info" size="small" effect="plain">
+            知识版本 v{{ stats.triageCache.kb_version ?? 1 }} · 语义阈值 ≥ {{ stats.triageCache.semantic_threshold ?? 0.93 }}
+          </el-tag>
+        </div>
+        <div class="cache-metrics">
+          <div class="cache-metric-item">
+            <span class="metric-label">总命中率</span>
+            <strong class="metric-val">{{ formatPercent(stats.triageCache?.hit_rate) }}</strong>
+            <span class="metric-sub">（命中 {{ stats.triageCache?.total_hits ?? 0 }} / 请求 {{ stats.triageCache?.total_queries ?? 0 }}）</span>
+          </div>
+          <div class="cache-metric-item">
+            <span class="metric-label">L1 精确缓存</span>
+            <strong class="metric-val">{{ stats.triageCache?.l1_hits ?? 0 }} 次命中</strong>
+            <span class="metric-sub">· 当前 {{ stats.triageCache?.l1_entries ?? 0 }} 条</span>
+          </div>
+          <div class="cache-metric-item">
+            <span class="metric-label">L2 语义缓存</span>
+            <strong class="metric-val">{{ stats.triageCache?.l2_hits ?? 0 }} 次命中</strong>
+            <span class="metric-sub">· 当前 {{ stats.triageCache?.l2_entries ?? 0 }} 条</span>
+          </div>
+          <div class="cache-metric-item">
+            <span class="metric-label">安全护栏跳过</span>
+            <strong class="metric-val">{{ stats.triageCache?.bypassed ?? 0 }} 次</strong>
+            <span class="metric-sub">（多轮 / 实时号源 / 危急症 / 特殊人群）</span>
+          </div>
+        </div>
+      </div>
+      <div class="cache-panel-actions">
+        <el-button size="small" plain :loading="loadingStats" @click="loadStats">
+          刷新统计
+        </el-button>
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          :disabled="!stats.agentOnline"
+          :loading="clearingCache"
+          @click="onClearTriageCache"
+        >
+          一键清空导诊缓存
+        </el-button>
+      </div>
+    </div>
+
     <el-tabs v-model="activeTab" class="knowledge-tabs">
       <!-- Tab 1: 文档列表与维护 -->
       <el-tab-pane label="知识文档库" name="documents">
@@ -436,6 +501,7 @@ const total = ref(0)
 
 const rebuilding = ref(false)
 const seeding = ref(false)
+const clearingCache = ref(false)
 const reindexingId = ref<number | null>(null)
 
 const showForm = ref(false)
@@ -489,6 +555,37 @@ function indexStatusLabel(status?: string) {
 function formatDateTime(val?: string) {
   if (!val) return ''
   return val.replace('T', ' ').slice(0, 19)
+}
+
+function formatPercent(val?: number | null) {
+  if (typeof val !== 'number' || Number.isNaN(val)) return '0.0%'
+  return `${(val * 100).toFixed(1)}%`
+}
+
+async function onClearTriageCache() {
+  try {
+    await ElMessageBox.confirm(
+      '将清空全部 L1 Redis 精确缓存与 L2 Chroma 语义缓存，并递增知识库版本号。确认继续吗？',
+      '清空导诊缓存',
+      { confirmButtonText: '确认清空', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
+  clearingCache.value = true
+  try {
+    const res: any = await adminApi.clearTriageCache()
+    const data = res?.data ?? res ?? {}
+    ElMessage.success(
+      `导诊缓存已清空（L1 ${data.cleared_l1 ?? 0} 条，L2 ${data.cleared_l2 ?? 0} 条，当前版本 v${data.kb_version ?? ''}）`
+    )
+    await loadStats()
+  } catch (e) {
+    showApiError(e, '清空导诊缓存失败')
+  } finally {
+    clearingCache.value = false
+  }
 }
 
 async function loadStats() {
@@ -877,6 +974,71 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 600;
   color: var(--sm-text);
+}
+
+.cache-panel {
+  background: #fff;
+  border: 1px solid var(--sm-border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.cache-panel-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-width: 280px;
+}
+
+.cache-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cache-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sm-text);
+}
+
+.cache-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  font-size: 12.5px;
+  color: var(--sm-text-secondary);
+}
+
+.cache-metric-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.metric-val {
+  color: var(--sm-primary);
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.metric-sub {
+  color: var(--sm-text-secondary);
+  font-size: 12px;
+}
+
+.cache-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .knowledge-tabs {

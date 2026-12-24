@@ -38,4 +38,10 @@ public interface KnowledgeDocumentService {
 
     /** 管理端一键导入缺失的内置种子知识文档，可选立即重建向量索引。 */
     Map<String, Object> importMissingSeedDocuments(boolean rebuild);
+
+    /** 获取导诊两级缓存（L1 Redis + L2 Chroma）运行统计。 */
+    Map<String, Object> getTriageCacheStats();
+
+    /** 手动清空全部导诊缓存并递增知识库版本号。 */
+    Map<String, Object> clearTriageCache();
 }

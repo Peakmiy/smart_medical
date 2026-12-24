@@ -93,4 +93,14 @@ public class AdminKnowledgeController {
     public Result<?> searchTest(@Valid @RequestBody AdminKnowledgeSearchTestRequest req) {
         return Result.ok(knowledgeDocumentService.searchTest(req));
     }
+
+    @GetMapping("/cache/stats")
+    public Result<?> getTriageCacheStats() {
+        return Result.ok(knowledgeDocumentService.getTriageCacheStats());
+    }
+
+    @DeleteMapping("/cache")
+    public Result<?> clearTriageCache() {
+        return Result.ok(knowledgeDocumentService.clearTriageCache());
+    }
 }

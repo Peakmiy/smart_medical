@@ -61,4 +61,6 @@ export const adminApi = {
     api.post('/admin/knowledge/seed', null, { params: { rebuild }, timeout: 180000 }),
   searchKnowledgeTest: (data: { query: string; category?: string; topK?: number; minScore?: number }) =>
     api.post('/admin/knowledge/search-test', data, { timeout: 30000 }),
+  getTriageCacheStats: () => api.get('/admin/knowledge/cache/stats'),
+  clearTriageCache: () => api.delete('/admin/knowledge/cache'),
 }

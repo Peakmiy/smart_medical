@@ -104,6 +104,7 @@ public class LlmClient {
         DELTA,
         STATUS,
         SOURCES,
+        META,
         ERROR,
         DONE
     }
@@ -138,6 +139,10 @@ public class LlmClient {
 
         public static AgentStreamEvent sources(String sourcesArrayJson) {
             return new AgentStreamEvent(EventType.SOURCES, sourcesArrayJson);
+        }
+
+        public static AgentStreamEvent meta(String metaJson) {
+            return new AgentStreamEvent(EventType.META, metaJson);
         }
 
         public static AgentStreamEvent error(String message) {
@@ -365,6 +370,30 @@ public class LlmClient {
     }
 
     @SuppressWarnings("unchecked")
+    public Map<String, Object> getTriageCacheStats() {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/cache/stats";
+        return executeKnowledgeRequest(
+                webClient.get()
+                        .uri(URI.create(url))
+                        .headers(this::applyInternalAuthHeader),
+                Duration.ofSeconds(10),
+                Map.class
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> clearTriageCache() {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/cache";
+        return executeKnowledgeRequest(
+                webClient.delete()
+                        .uri(URI.create(url))
+                        .headers(this::applyInternalAuthHeader),
+                Duration.ofSeconds(15),
+                Map.class
+        );
+    }
+
+    @SuppressWarnings("unchecked")
     public Map<String, Object> upsertKnowledgeDocument(Long docId, String title, String category,
                                                        String content, String source) {
         String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/upsert";
@@ -537,6 +566,7 @@ public class LlmClient {
                     String jsonFrame = "{\"sources\":" + event.content() + "}";
                     emitter.send(SseEmitter.event().name("sources").data(jsonFrame, TEXT_PLAIN_UTF8));
                 }
+                case META -> emitter.send(SseEmitter.event().name("meta").data(event.content(), TEXT_PLAIN_UTF8));
                 case ERROR -> {
                     if (finished.compareAndSet(false, true)) {
                         failed.set(true);
@@ -680,6 +710,10 @@ public class LlmClient {
             String sourcesJson = extractSourcesJson(raw);
             return sourcesJson == null ? null : AgentStreamEvent.sources(sourcesJson);
         }
+        if ("meta".equals(eventName)) {
+            String metaJson = extractMetaJson(raw);
+            return metaJson == null ? null : AgentStreamEvent.meta(metaJson);
+        }
         if ("error".equals(eventName)) {
             return AgentStreamEvent.error(extractError(raw));
         }
@@ -719,6 +753,21 @@ public class LlmClient {
                 return objectMapper.writeValueAsString(node.get("sources"));
             }
             if (node.isArray()) {
+                return objectMapper.writeValueAsString(node);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private String extractMetaJson(String raw) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(trimmed);
+            if (node.isObject()) {
                 return objectMapper.writeValueAsString(node);
             }
         } catch (Exception ignored) {

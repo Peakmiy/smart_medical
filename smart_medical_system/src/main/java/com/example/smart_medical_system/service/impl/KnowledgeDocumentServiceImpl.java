@@ -118,11 +118,13 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             Map<String, Object> vectorStats = llmClient.getKnowledgeStats();
             result.put("agentOnline", true);
             result.put("vectorStore", vectorStats);
+            result.put("triageCache", vectorStats != null ? vectorStats.get("triage_cache") : null);
         } catch (Exception ex) {
             log.warn("获取 Python Chroma 向量库状态失败（已降级展示 MySQL 统计）: {}", ex.getMessage());
             result.put("agentOnline", false);
             result.put("agentError", ex.getMessage());
             result.put("vectorStore", null);
+            result.put("triageCache", null);
         }
         return result;
     }
@@ -354,6 +356,16 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             result.put("rebuild", rebuildAllIndex());
         }
         return result;
+    }
+
+    @Override
+    public Map<String, Object> getTriageCacheStats() {
+        return llmClient.getTriageCacheStats();
+    }
+
+    @Override
+    public Map<String, Object> clearTriageCache() {
+        return llmClient.clearTriageCache();
     }
 
     // ---------- 内部辅助 ----------

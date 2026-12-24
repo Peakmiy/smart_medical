@@ -157,6 +157,10 @@
             </div>
 
             <div v-else class="bubble-ai">
+              <div v-if="m.cacheMeta?.cached" class="cache-hit-badge">
+                <span class="cache-hit-dot" aria-hidden="true"></span>
+                <span>院内常见问题 · 极速回复</span>
+              </div>
               <template v-if="m.parsed.hasStructure">
                 <div v-if="m.parsed.analysis" class="tc-section">
                   <div class="tc-label">症状分析</div>
@@ -428,10 +432,18 @@ interface RagSource {
   snippet?: string
 }
 
+interface CacheHitMeta {
+  cached: boolean
+  cacheLayer?: string
+  similarity?: number
+  category?: string
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   sources?: RagSource[]
+  cacheMeta?: CacheHitMeta
 }
 
 interface AiHistoryItem {
@@ -824,6 +836,17 @@ async function ask() {
           if (parsedSources.length) {
             aiMsg.sources = parsedSources
             scrollBottom()
+          }
+          return
+        }
+        if (currentEvent === 'meta') {
+          try {
+            const parsedMeta = JSON.parse(rawData)
+            if (parsedMeta && parsedMeta.cached) {
+              aiMsg.cacheMeta = parsedMeta
+            }
+          } catch {
+            // 忽略异常元信息帧
           }
           return
         }
@@ -1543,6 +1566,30 @@ async function ask() {
   border-color: var(--sm-accent);
   background: var(--sm-sky);
   color: var(--sm-primary);
+}
+
+/* ---------- Cache Hit Badge ---------- */
+.cache-hit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 18px 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.12), rgba(14, 165, 233, 0.1));
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #0f766e;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.cache-hit-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
 }
 
 /* ---------- RAG Sources ---------- */

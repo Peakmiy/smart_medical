@@ -201,7 +201,16 @@ class RagKnowledgeTest(unittest.IsolatedAsyncioTestCase):
         transport = httpx.ASGITransport(app=app)
         headers = {"X-Internal-Token": "unit-test-secret-token"}
 
-        with patch("app.api.v1.knowledge.get_knowledge_store", return_value=self.store):
+        with (
+            patch("app.api.v1.knowledge.get_knowledge_store", return_value=self.store),
+            patch(
+                "app.api.v1.knowledge.get_triage_cache",
+                return_value=SimpleNamespace(
+                    invalidate_all=AsyncMock(return_value={"kb_version": 2, "cleared_l1": 0, "cleared_l2": 0}),
+                    get_stats=AsyncMock(return_value={"enabled": True}),
+                ),
+            ),
+        ):
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 # 缺少内部令牌返回 403
                 unauth = await client.get("/api/v1/knowledge/stats")

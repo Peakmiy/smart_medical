@@ -14,8 +14,12 @@ dependencies = [
     "openai>=2.45.0",
     "pypdf>=7.4.2",
     "python-dotenv>=1.2.2",
+    "redis>=5.2.0",
     "uvicorn>=0.51.0",
 ]
+
+[tool.uv]
+link-mode = "copy"
 
 [[tool.uv.index]]
 url = "https://mirrors.aliyun.com/pypi/simple/"

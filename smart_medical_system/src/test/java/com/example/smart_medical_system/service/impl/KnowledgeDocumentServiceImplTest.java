@@ -201,4 +201,22 @@ class KnowledgeDocumentServiceImplTest {
         assertEquals(KnowledgeIndexStatus.FAILED.getCode(), d2.getIndexStatus());
         assertEquals("rate limit", d2.getIndexError());
     }
+
+    @Test
+    void triageCacheStatsAndClear_delegateToLlmClientAndExposeInOverview() {
+        Map<String, Object> cacheStats = Map.of("enabled", true, "l1_hits", 4, "l2_hits", 2, "kb_version", 3);
+        when(knowledgeDocumentMapper.selectList(null)).thenReturn(List.of());
+        when(llmClient.getKnowledgeStats()).thenReturn(Map.of("total_chunks", 12, "triage_cache", cacheStats));
+        when(llmClient.getTriageCacheStats()).thenReturn(cacheStats);
+        when(llmClient.clearTriageCache()).thenReturn(Map.of("kb_version", 4, "cleared_l1", 3, "cleared_l2", 2));
+
+        Map<String, Object> overview = service.getOverviewStats();
+        assertEquals(Boolean.TRUE, overview.get("agentOnline"));
+        assertEquals(cacheStats, overview.get("triageCache"));
+
+        assertEquals(cacheStats, service.getTriageCacheStats());
+        assertEquals(4, service.clearTriageCache().get("kb_version"));
+        verify(llmClient).getTriageCacheStats();
+        verify(llmClient).clearTriageCache();
+    }
 }

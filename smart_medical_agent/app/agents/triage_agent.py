@@ -8,13 +8,14 @@ from typing import Any
 from dotenv import load_dotenv
 
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage, AIMessageChunk, AIMessage
+from langchain_core.messages import HumanMessage, AIMessageChunk, AIMessage, ToolMessage
 from langchain_tavily import TavilySearch
 from langchain.agents import create_agent
 from langchain.agents.middleware import dynamic_prompt, ModelRequest
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from app.cache import close_triage_cache, get_triage_cache
 from app.common.logger import logger
 from app.rag import close_embedding_client
 from app.tools import (
@@ -131,13 +132,12 @@ def _build_system_prompt(
     departments: list[dict[str, Any]] | None = None,
     patient_name: str | None = None,
 ) -> str:
+    """构建系统提示词：静态规则与院内科室前置、动态日期与患者身份后置，以最大化命中 DeepSeek 服务端 Prompt 前缀缓存。"""
     dept_block = _format_departments_section(departments)
     date_block = _format_date_context()
     identity_block = _format_patient_identity_section(patient_name)
     return f"""你是热心、专业、严谨的智慧医疗导诊助手，名叫「小医」。
 
-{date_block}
-{identity_block}
 {dept_block}
 【本院实时业务与本地医学知识库工具（按需调用，本地权威知识优先于联网搜索）】
 1. `query_schedule_availability`：查询本院实时排班与预约余号（不指定科室/医生时返回全院各科室汇总余号，指定科室或医生时返回医生级明细与挂号费）。
@@ -215,7 +215,11 @@ def _build_system_prompt(
 【严格禁止】
 - 禁止在 (A) 模式下给 `### 症状分析` 等标题添加 `1.` `2.` 序号，禁止把标题和正文写在同一行。
 - 禁止编造不存在的科室、医生、余号、预约记录、本院规则或药品禁忌；禁止在 (B)/(C)/(D)/(E) 模式下套用 (A) 的结构化模板。
-"""
+
+---
+
+{date_block}
+{identity_block}"""
 
 
 @dynamic_prompt
@@ -255,8 +259,9 @@ async def _ensure_initialized():
 
 
 async def close_resources():
-    """应用关闭时释放 SQLite 连接、Embedding 客户端与后端 HTTP 客户端，避免线程与句柄泄漏。"""
+    """应用关闭时释放 SQLite 连接、Redis 缓存连接、Embedding 客户端与后端 HTTP 客户端，避免线程与句柄泄漏。"""
     global _agent, _checkpointer, _db_conn
+    await close_triage_cache()
     await close_http_client()
     await close_embedding_client()
     if _db_conn is not None:
@@ -305,10 +310,55 @@ def _sse_sources(sources: list[dict[str, Any]]) -> str:
     return f"event: sources\ndata: {payload}\n\n"
 
 
+def _sse_meta(meta: dict[str, Any]) -> str:
+    """将缓存命中等元信息编码为独立 meta 事件帧，供前端展示轻量极速回复角标。"""
+    payload = json.dumps(meta, ensure_ascii=False)
+    return f"event: meta\ndata: {payload}\n\n"
+
+
 def _sse_error(message: str) -> str:
     """将异常信息编码为独立 error 事件帧，避免下游误存为正常医嘱。"""
     payload = json.dumps({"error": message}, ensure_ascii=False)
     return f"event: error\ndata: {payload}\n\n"
+
+
+def _split_smooth_chunks(text: str) -> list[str]:
+    """将缓存正文按平滑粒度切分（约 15~32 字/块，总帧数上限 18），兼顾极速响应与打字机观感。"""
+    if not text:
+        return []
+    length = len(text)
+    if length <= 24:
+        return [text]
+    chunk_size = max(16, min(32, (length + 15) // 16))
+    return [text[i : i + chunk_size] for i in range(0, length, chunk_size)]
+
+
+async def _is_first_turn(thread_id: str) -> bool:
+    """检查当前会话是否尚未产生历史消息（仅首轮允许查/写导诊缓存）。"""
+    if _checkpointer is None:
+        return True
+    try:
+        cp_tuple = await _checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
+        if not cp_tuple or not cp_tuple.checkpoint:
+            return True
+        messages = (cp_tuple.checkpoint.get("channel_values") or {}).get("messages") or []
+        return len(messages) == 0
+    except Exception:
+        logger.warning(f"[TriageCache] 检查会话历史轮次失败，保守按多轮处理: thread_id={thread_id}", exc_info=True)
+        return False
+
+
+async def _backfill_cached_turn(thread_id: str, prompt: str, cached_content: str) -> None:
+    """首轮命中缓存后将问答补写回 LangGraph 会话记忆，确保后续追问上下文连贯。"""
+    if _agent is None:
+        return
+    try:
+        await _agent.aupdate_state(
+            {"configurable": {"thread_id": thread_id}},
+            {"messages": [HumanMessage(content=prompt), AIMessage(content=cached_content)]},
+        )
+    except Exception:
+        logger.warning(f"[TriageCache] 缓存命中回写会话记忆失败（不影响本次回复）: thread_id={thread_id}", exc_info=True)
 
 
 async def stream_triage(
@@ -318,7 +368,7 @@ async def stream_triage(
     patient_id: int | None = None,
     patient_name: str | None = None,
 ):
-    """流式导诊：逐块产出 JSON SSE 帧（data: {"delta": "..."} / event: status / event: error），结尾以 event: done / [COMPLETE] 结束。
+    """流式导诊：逐块产出 JSON SSE 帧（data: {"delta": "..."} / event: status / event: sources / event: meta / event: error），结尾以 event: done / [COMPLETE] 结束。
 
     输出格式与 Java LlmClient 和前端 AiTriage.vue 的 SSE 解析器严格对齐。
     """
@@ -328,11 +378,38 @@ async def stream_triage(
         f"patient_id: {patient_id}, has_patient_name: {bool(patient_name and patient_name.strip())}, "
         f"departments: {len(departments or [])}"
     )
+
+    cache = get_triage_cache()
+    is_first_turn = await _is_first_turn(thread_id)
+    cache_result = await cache.lookup(prompt, departments, is_first_turn=is_first_turn)
+    if cache_result.hit and cache_result.content:
+        yield _sse_meta(
+            {
+                "cached": True,
+                "cacheLayer": cache_result.layer,
+                "similarity": cache_result.similarity,
+                "category": cache_result.category,
+            }
+        )
+        if cache_result.sources:
+            yield _sse_sources(cache_result.sources)
+        chunks = _split_smooth_chunks(cache_result.content)
+        delay = min(0.016, 0.22 / max(len(chunks), 1)) if len(chunks) > 1 else 0.0
+        for idx, part in enumerate(chunks):
+            yield _sse_delta(part)
+            if delay > 0 and idx < len(chunks) - 1:
+                await asyncio.sleep(delay)
+        await _backfill_cached_turn(thread_id, prompt, cache_result.content)
+        yield "event: done\ndata: [COMPLETE]\n\n"
+        return
+
     try:
         message = HumanMessage(content=prompt)
         emitted_web_search = False
         collected_sources: list[dict[str, Any]] = []
         seen_source_keys: set[tuple[Any, str]] = set()
+        tools_used: set[str] = set()
+        full_text_parts: list[str] = []
         async for mode, payload in _agent.astream(
             {"messages": [message]},
             {"configurable": {"thread_id": thread_id}, "recursion_limit": 10},
@@ -369,22 +446,47 @@ async def stream_triage(
 
             if mode == "messages":
                 chunk, _metadata = payload
-                if isinstance(chunk, AIMessageChunk):
-                    # 联网检索工具不是自定义 ToolRuntime 工具，在此捕获其调用首帧推送状态提示
+                if isinstance(chunk, ToolMessage):
+                    tool_name = getattr(chunk, "name", None)
+                    if isinstance(tool_name, str) and tool_name.strip():
+                        tools_used.add(tool_name.strip())
+                elif isinstance(chunk, AIMessageChunk):
+                    # 捕获本轮实际调用的工具名（用于写缓存白名单过滤 & 联网状态提示）
                     tool_call_chunks = getattr(chunk, "tool_call_chunks", None) or []
-                    if tool_call_chunks and not emitted_web_search:
+                    if tool_call_chunks:
                         for tc in tool_call_chunks:
                             tc_name = (tc.get("name") or "") if isinstance(tc, dict) else ""
-                            if "tavily" in tc_name.lower() or (
-                                "search" in tc_name.lower()
-                                and tc_name not in ("search_doctors", "search_medical_knowledge")
+                            if tc_name:
+                                tools_used.add(tc_name)
+                            if not emitted_web_search and (
+                                "tavily" in tc_name.lower()
+                                or (
+                                    "search" in tc_name.lower()
+                                    and tc_name not in ("search_doctors", "search_medical_knowledge")
+                                )
                             ):
                                 emitted_web_search = True
                                 yield _sse_status("正在联网检索权威医学资料...")
-                                break
                     text = _content_to_text(chunk.content)
                     if text:
+                        full_text_parts.append(text)
                         yield _sse_delta(text)
+
+        if is_first_turn and cache_result.decision and cache_result.decision.cacheable:
+            full_text = "".join(full_text_parts)
+            try:
+                await cache.store(
+                    prompt=prompt,
+                    content=full_text,
+                    sources=collected_sources,
+                    departments=departments,
+                    tools_used=tools_used,
+                    decision=cache_result.decision,
+                    query_embedding=cache_result.query_embedding,
+                )
+            except Exception:
+                logger.warning("[TriageCache] 写入导诊缓存失败（不影响主流程）", exc_info=True)
+
         yield "event: done\ndata: [COMPLETE]\n\n"
     except Exception:
         logger.exception("[导诊流式异常]")

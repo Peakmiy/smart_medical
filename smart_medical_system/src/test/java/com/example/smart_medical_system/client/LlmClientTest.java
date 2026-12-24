@@ -256,6 +256,69 @@ class LlmClientTest {
         assertTrue(sentFrames.stream().anyMatch(f -> f.contains("event:sources") && f.contains("口腔专科药品说明书")));
     }
 
+    @Test
+    void chatStreamWithSources_forwardsMetaEventForCacheHitAndPersistsContent() {
+        String sseResp = ""
+                + "event: meta\ndata: {\"cached\":true,\"cacheLayer\":\"L1\",\"similarity\":1.0}\n\n"
+                + "event: sources\ndata: {\"sources\":[{\"docId\":2,\"title\":\"挂号规则\"}]}\n\n"
+                + "data: {\"delta\":\"超过15分钟未支付自动取消。\"}\n\n"
+                + "event: done\ndata: [COMPLETE]\n\n";
+
+        ExchangeFunction exchange = request -> Mono.just(sseResponse(HttpStatus.OK, sseResp));
+        List<String> sentFrames = new ArrayList<>();
+        AtomicBoolean completed = new AtomicBoolean(false);
+        AtomicReference<String> savedContent = new AtomicReference<>();
+        AtomicReference<String> savedSources = new AtomicReference<>();
+
+        LlmClient client = new LlmClient(defaultConfig("token-1"), WebClient.builder().exchangeFunction(exchange).build(), Schedulers.immediate()) {
+            @Override
+            protected SseEmitter createSseEmitter(long timeoutMs) {
+                return new RecordingSseEmitter(timeoutMs, sentFrames, completed);
+            }
+        };
+
+        client.chatStreamWithSources("挂号超时多久取消", "thread-9", List.of(), 9L, "张小明", (c, s) -> {
+            savedContent.set(c);
+            savedSources.set(s);
+        });
+
+        assertTrue(completed.get());
+        assertEquals("超过15分钟未支付自动取消。", savedContent.get());
+        assertTrue(savedSources.get().contains("挂号规则"));
+        assertTrue(sentFrames.stream().anyMatch(f -> f.contains("event:meta") && f.contains("\"cached\":true")));
+    }
+
+    @Test
+    void triageCacheAdminMethods_sendInternalTokenAndParseJson() {
+        List<ClientRequest> captured = new ArrayList<>();
+        ExchangeFunction exchange = request -> {
+            captured.add(request);
+            String json = request.method() == HttpMethod.GET
+                    ? "{\"enabled\":true,\"l1_hits\":3,\"kb_version\":2}"
+                    : "{\"kb_version\":3,\"cleared_l1\":2,\"cleared_l2\":1}";
+            return Mono.just(
+                    ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                            .body(json)
+                            .build()
+            );
+        };
+
+        LlmClient client = createClient(exchange, "cache-secret");
+        Map<String, Object> stats = client.getTriageCacheStats();
+        Map<String, Object> cleared = client.clearTriageCache();
+
+        assertEquals(3, stats.get("l1_hits"));
+        assertEquals(3, cleared.get("kb_version"));
+        assertEquals(2, captured.size());
+        assertEquals(HttpMethod.GET, captured.get(0).method());
+        assertTrue(captured.get(0).url().toString().endsWith("/api/v1/knowledge/cache/stats"));
+        assertEquals(HttpMethod.DELETE, captured.get(1).method());
+        assertTrue(captured.get(1).url().toString().endsWith("/api/v1/knowledge/cache"));
+        assertEquals("cache-secret",
+                captured.get(1).headers().getFirst(InternalAiAuthInterceptor.HEADER_INTERNAL_TOKEN));
+    }
+
     // ---------- 测试辅助 ----------
 
     private LlmConfig defaultConfig(String token) {
