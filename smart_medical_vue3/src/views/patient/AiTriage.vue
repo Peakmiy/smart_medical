@@ -261,6 +261,45 @@
                 v-if="streaming && i === renderedMessages.length - 1 && (m.parsed.hasStructure || m.plainHtml)"
                 class="cursor"
               >▍</span>
+
+              <!-- RAG 院内知识库参考依据（可折叠） -->
+              <div v-if="m.sources && m.sources.length" class="rag-sources-box">
+                <button
+                  type="button"
+                  class="rag-sources-toggle"
+                  @click="toggleSourcesExpanded(i)"
+                >
+                  <span class="rag-sources-head">
+                    <el-icon class="rag-sources-icon"><Reading /></el-icon>
+                    <span>参考依据（命中 {{ m.sources.length }} 条院内医学知识）</span>
+                  </span>
+                  <el-icon class="rag-chevron" :class="{ open: isSourcesExpanded(i) }">
+                    <ArrowRight />
+                  </el-icon>
+                </button>
+                <div v-if="isSourcesExpanded(i)" class="rag-sources-list">
+                  <div
+                    v-for="(src, sIdx) in m.sources"
+                    :key="sIdx"
+                    class="rag-source-item"
+                  >
+                    <div class="rag-source-meta">
+                      <span class="rag-cat-tag" :class="sourceCategoryClass(src.category)">
+                        {{ src.categoryLabel || sourceCategoryLabel(src.category) }}
+                      </span>
+                      <span class="rag-source-title">{{ src.title }}</span>
+                      <span v-if="src.section && src.section !== src.title" class="rag-source-section">
+                        · {{ src.section }}
+                      </span>
+                      <span v-if="typeof src.score === 'number'" class="rag-score-pill">
+                        匹配度 {{ Math.round(src.score * 100) }}%
+                      </span>
+                    </div>
+                    <p v-if="src.snippet" class="rag-source-snippet">{{ src.snippet }}</p>
+                  </div>
+                </div>
+              </div>
+
               <div v-if="m.parsed.hasStructure" class="tc-disclaimer">
                 <el-icon class="tc-disclaimer-icon"><InfoFilled /></el-icon>
                 <span>以上内容由 AI 辅助生成，仅供参考，不替代执业医师面对面诊疗</span>
@@ -358,7 +397,7 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, ChatLineSquare, ArrowRight, Promotion, Clock, Warning, InfoFilled } from '@element-plus/icons-vue'
+import { Plus, Delete, ChatLineSquare, ArrowRight, Promotion, Clock, Warning, InfoFilled, Reading } from '@element-plus/icons-vue'
 import { API_BASE_URL } from '@/api'
 import { patientApi } from '@/api/patient'
 import { getAuthByPath, clearAuthByPath } from '@/utils/auth'
@@ -379,29 +418,80 @@ interface AiSession {
   updateTime?: string
 }
 
+interface RagSource {
+  docId?: number | null
+  title: string
+  category?: string
+  categoryLabel?: string
+  section?: string
+  score?: number
+  snippet?: string
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  sources?: RagSource[]
 }
 
 interface AiHistoryItem {
   symptomsInput?: string
   aiResponse?: string
+  sourcesJson?: string
 }
 
 const router = useRouter()
 const store = useUserStore()
 
-const WELCOME = '你好！我是 AI 智能导诊助手。请告诉我你的主要不适症状、持续时间或伴随表现，我会为你进行初步分析并推荐合适的就诊科室。'
+const WELCOME = '你好！我是 AI 智能导诊助手。请告诉我你的不适症状、想咨询的药品注意事项，或本院挂号、检查前准备及号源问题，我会结合本院医学知识库为你解答。'
 
 const quickPrompts = [
   '持续干咳两天，伴随轻微低烧和喉咙痛，应该挂什么科？',
   '最近一周饭后经常胃胀、反酸，偶尔上腹部隐痛',
-  '连续几天失眠多梦，白天头晕乏力、注意力不集中',
-  '上下楼梯时右膝关节酸痛，久坐起身时有轻微弹响',
-  '手臂和后背突然起红色丘疹，感觉比较痒',
-  '最近眼睛干涩发红，看电脑时间久了视物模糊'
+  '吃甲硝唑期间能喝酒吗？有哪些用药安全禁忌？',
+  '做无痛胃镜和抽血检查前需要空腹多久？需要注意什么？',
+  '挂号后超时未支付会怎样？已支付的预约可以退号退款吗？',
+  '上下楼梯时右膝关节酸痛，久坐起身时有轻微弹响'
 ]
+
+const expandedSources = ref<Record<number, boolean>>({})
+
+function toggleSourcesExpanded(idx: number) {
+  expandedSources.value = {
+    ...expandedSources.value,
+    [idx]: !expandedSources.value[idx]
+  }
+}
+
+function isSourcesExpanded(idx: number) {
+  return Boolean(expandedSources.value[idx])
+}
+
+function parseSourcesJson(raw?: string | null): RagSource[] {
+  if (!raw || !raw.trim()) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) return parsed
+    if (parsed && Array.isArray(parsed.sources)) return parsed.sources
+  } catch {
+    // 兼容异常或历史空数据
+  }
+  return []
+}
+
+function sourceCategoryLabel(cat?: string) {
+  if (cat === 'TRIAGE_GUIDE') return '临床分诊指南'
+  if (cat === 'DRUG_MANUAL') return '院内药品说明书'
+  if (cat === 'HOSPITAL_GUIDE') return '本院就医指南'
+  return '院内医学知识'
+}
+
+function sourceCategoryClass(cat?: string) {
+  if (cat === 'TRIAGE_GUIDE') return 'cat-triage'
+  if (cat === 'DRUG_MANUAL') return 'cat-drug'
+  if (cat === 'HOSPITAL_GUIDE') return 'cat-hospital'
+  return ''
+}
 
 const currentSession = ref<AiSession | null>(null)
 const messages = ref<ChatMessage[]>([])
@@ -519,6 +609,7 @@ async function createNewSession(opts: { silent?: boolean } = {}) {
     if (!opts.silent) ElMessage.success('已新建导诊会话')
     currentSession.value = session
     sessionTitle.value = session.title || '新对话'
+    expandedSources.value = {}
     messages.value = [{ role: 'assistant', content: WELCOME }]
     await fetchSessions()
   } catch (e: any) {
@@ -555,10 +646,11 @@ async function enterSession(session: AiSession) {
     }
     currentSession.value = detail.session
     sessionTitle.value = detail.session.title || '新对话'
+    expandedSources.value = {}
     const msgs: ChatMessage[] = ((detail.messages || []) as AiHistoryItem[])
       .flatMap((m): ChatMessage[] => [
         { role: 'user', content: m.symptomsInput || '' },
-        { role: 'assistant', content: m.aiResponse || '' }
+        { role: 'assistant', content: m.aiResponse || '', sources: parseSourcesJson(m.sourcesJson) }
       ])
       .filter(x => x.content)
     messages.value = msgs.length ? msgs : [{ role: 'assistant', content: WELCOME }]
@@ -725,6 +817,14 @@ async function ask() {
             streamStatus.value = rawData.trim()
           }
           scrollBottom()
+          return
+        }
+        if (currentEvent === 'sources') {
+          const parsedSources = parseSourcesJson(rawData)
+          if (parsedSources.length) {
+            aiMsg.sources = parsedSources
+            scrollBottom()
+          }
           return
         }
         if (currentEvent === 'error') {
@@ -1443,6 +1543,130 @@ async function ask() {
   border-color: var(--sm-accent);
   background: var(--sm-sky);
   color: var(--sm-primary);
+}
+
+/* ---------- RAG Sources ---------- */
+.rag-sources-box {
+  margin-top: 12px;
+  border: 1px solid rgba(10, 79, 92, 0.14);
+  border-radius: 10px;
+  background: rgba(240, 249, 250, 0.65);
+  overflow: hidden;
+}
+
+.rag-sources-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--sm-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.rag-sources-toggle:hover {
+  background: rgba(0, 212, 170, 0.08);
+}
+
+.rag-sources-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rag-sources-icon {
+  font-size: 14px;
+  color: var(--sm-accent);
+}
+
+.rag-chevron {
+  font-size: 12px;
+  transition: transform 0.2s ease;
+}
+
+.rag-chevron.open {
+  transform: rotate(90deg);
+}
+
+.rag-sources-list {
+  padding: 6px 12px 10px;
+  border-top: 1px dashed rgba(10, 79, 92, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rag-source-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--sm-border-light);
+}
+
+.rag-source-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.rag-cat-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #e6f4f1;
+  color: #0a4f5c;
+}
+
+.rag-cat-tag.cat-drug {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.rag-cat-tag.cat-triage {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.rag-cat-tag.cat-hospital {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.rag-source-title {
+  font-weight: 600;
+  color: var(--sm-text);
+}
+
+.rag-source-section {
+  color: var(--sm-text-secondary);
+}
+
+.rag-score-pill {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f766e;
+  background: #ccfbf1;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.rag-source-snippet {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--sm-text-secondary);
 }
 
 /* ---------- Composer ---------- */

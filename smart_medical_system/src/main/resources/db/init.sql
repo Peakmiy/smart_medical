@@ -241,9 +241,30 @@ CREATE TABLE ai_diagnosis (
     session_id BIGINT COMMENT '所属会话ID（nullable 兼容历史数据）',
     symptoms_input TEXT COMMENT '症状输入',
     ai_response TEXT COMMENT 'AI回复',
+    sources_json TEXT COMMENT 'RAG检索参考依据列表（JSON数组，nullable 兼容历史数据）',
     create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
     FOREIGN KEY (patient_id) REFERENCES patient(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI导诊记录表';
+
+-- ============================================================
+-- 医疗RAG知识库文档表（元数据与正文由MySQL托管，切片与向量同步至Chroma）
+-- ============================================================
+CREATE TABLE knowledge_document (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '文档ID',
+    title VARCHAR(200) NOT NULL COMMENT '文档标题',
+    category VARCHAR(32) NOT NULL COMMENT '分类：TRIAGE_GUIDE-分诊红旗指南 DRUG_MANUAL-院内药品说明书 HOSPITAL_GUIDE-本院就医指南',
+    source VARCHAR(200) COMMENT '来源标识或原始文件名',
+    content LONGTEXT NOT NULL COMMENT '文档正文（Markdown/纯文本）',
+    chunk_count INT NOT NULL DEFAULT 0 COMMENT '向量库切片数量',
+    index_status VARCHAR(20) NOT NULL DEFAULT 'PENDING' COMMENT '索引状态：PENDING-待索引 INDEXED-已索引 FAILED-索引失败',
+    index_error VARCHAR(500) COMMENT '最近一次索引失败原因',
+    status TINYINT NOT NULL DEFAULT 1 COMMENT '状态：0-停用 1-启用',
+    last_indexed_time DATETIME COMMENT '最近成功索引时间',
+    create_time DATETIME DEFAULT NOW() COMMENT '创建时间',
+    update_time DATETIME DEFAULT NOW() ON UPDATE NOW() COMMENT '更新时间',
+    KEY idx_knowledge_category_status (category, status),
+    KEY idx_knowledge_index_status (index_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='医疗RAG知识库文档表';
 
 -- ============================================================
 -- AI导诊会话表（每个会话对应 agent 端一个 thread_id）

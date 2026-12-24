@@ -24,13 +24,15 @@ application-local.properties
 *.log
 logs/
 
-# 数据库
+# 数据库与本地向量库
 *.db
 *.db-shm
 *.db-wal
 *.db-journal
 *.sqlite
 *.sqlite3
+smart_medical_agent/db/chroma/
+smart_medical_agent/eval/rag_eval_report.*
 
 # 测试
 .pytest_cache/

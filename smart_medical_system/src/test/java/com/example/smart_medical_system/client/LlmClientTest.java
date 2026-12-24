@@ -224,6 +224,38 @@ class LlmClientTest {
         assertEquals("模型调用失败", ex.getMessage());
     }
 
+    @Test
+    void chatStreamWithSources_forwardsSourcesEventAndPassesSourcesToSaveCallback() {
+        String sseResp = ""
+                + "event: status\ndata: {\"status\":\"正在检索院内药品说明书知识库...\"}\n\n"
+                + "event: sources\ndata: {\"sources\":[{\"docId\":5,\"title\":\"口腔专科药品说明书\",\"score\":0.91}]}\n\n"
+                + "data: {\"delta\":\"甲硝唑服药期间严禁饮酒。\"}\n\n"
+                + "event: done\ndata: [COMPLETE]\n\n";
+
+        ExchangeFunction exchange = request -> Mono.just(sseResponse(HttpStatus.OK, sseResp));
+        List<String> sentFrames = new ArrayList<>();
+        AtomicBoolean completed = new AtomicBoolean(false);
+        AtomicReference<String> savedContent = new AtomicReference<>();
+        AtomicReference<String> savedSources = new AtomicReference<>();
+
+        LlmClient client = new LlmClient(defaultConfig("token-1"), WebClient.builder().exchangeFunction(exchange).build(), Schedulers.immediate()) {
+            @Override
+            protected SseEmitter createSseEmitter(long timeoutMs) {
+                return new RecordingSseEmitter(timeoutMs, sentFrames, completed);
+            }
+        };
+
+        client.chatStreamWithSources("甲硝唑能喝酒吗", "thread-8", List.of(), 9L, "张小明", (c, s) -> {
+            savedContent.set(c);
+            savedSources.set(s);
+        });
+
+        assertTrue(completed.get());
+        assertEquals("甲硝唑服药期间严禁饮酒。", savedContent.get());
+        assertTrue(savedSources.get().contains("口腔专科药品说明书"));
+        assertTrue(sentFrames.stream().anyMatch(f -> f.contains("event:sources") && f.contains("口腔专科药品说明书")));
+    }
+
     // ---------- 测试辅助 ----------
 
     private LlmConfig defaultConfig(String token) {

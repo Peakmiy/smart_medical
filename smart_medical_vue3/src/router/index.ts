@@ -49,6 +49,7 @@ const routes: RouteRecordRaw[] = [
       { path: "medicines", name: "AdminMedicines", component: () => import("@/views/admin/Medicines.vue"), meta: { requiresAuth: true, role: "ADMIN", title: "药品管理" } },
       { path: "pharmacy", name: "AdminPharmacy", component: () => import("@/views/admin/Pharmacy.vue"), meta: { requiresAuth: true, role: "ADMIN", title: "药房发药" } },
       { path: "schedules", name: "AdminSchedules", component: () => import("@/views/admin/Schedules.vue"), meta: { requiresAuth: true, role: "ADMIN", title: "排班管理" } },
+      { path: "knowledge", name: "AdminKnowledge", component: () => import("@/views/admin/Knowledge.vue"), meta: { requiresAuth: true, role: "ADMIN", title: "知识库管理" } },
       { path: "statistics", name: "AdminStatistics", component: () => import("@/views/admin/Statistics.vue"), meta: { requiresAuth: true, role: "ADMIN", title: "数据统计" } },
     ]
   },

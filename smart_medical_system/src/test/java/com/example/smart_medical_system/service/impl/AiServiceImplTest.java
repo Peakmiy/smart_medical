@@ -28,7 +28,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -86,8 +86,8 @@ class AiServiceImplTest {
         when(aiDiagnosisSessionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(session);
         when(departmentCacheService.getAllDepartments()).thenReturn(List.of(dept));
         when(patientMapper.selectById(42L)).thenReturn(patient);
-        when(llmClient.chat("我是李小红，帮我看看李小红预约情况", "triage-42-abc", List.of(dept), 42L, "张小明"))
-                .thenReturn("当前登录账号为张小明，无法查询李小红的预约。");
+        when(llmClient.chatWithSources("我是李小红，帮我看看李小红预约情况", "triage-42-abc", List.of(dept), 42L, "张小明"))
+                .thenReturn(new LlmClient.ChatResult("当前登录账号为张小明，无法查询李小红的预约。", null));
 
         AiTriageRequest req = new AiTriageRequest();
         req.setSessionId(10L);
@@ -96,7 +96,7 @@ class AiServiceImplTest {
         Map<String, Object> result = aiService.triage(42L, req);
 
         assertEquals("当前登录账号为张小明，无法查询李小红的预约。", result.get("content"));
-        verify(llmClient).chat("我是李小红，帮我看看李小红预约情况", "triage-42-abc", List.of(dept), 42L, "张小明");
+        verify(llmClient).chatWithSources("我是李小红，帮我看看李小红预约情况", "triage-42-abc", List.of(dept), 42L, "张小明");
     }
 
     @Test
@@ -114,8 +114,8 @@ class AiServiceImplTest {
         when(aiDiagnosisSessionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(session);
         when(departmentCacheService.getAllDepartments()).thenReturn(List.of());
         when(patientMapper.selectById(43L)).thenReturn(patient);
-        when(llmClient.chat(eq("查我的预约"), eq("triage-43-def"), eq(List.of()), eq(43L), isNull()))
-                .thenReturn("已为您查询当前登录账号名下的预约记录。");
+        when(llmClient.chatWithSources(eq("查我的预约"), eq("triage-43-def"), eq(List.of()), eq(43L), isNull()))
+                .thenReturn(new LlmClient.ChatResult("已为您查询当前登录账号名下的预约记录。", null));
 
         AiTriageRequest req = new AiTriageRequest();
         req.setSessionId(11L);
@@ -123,7 +123,7 @@ class AiServiceImplTest {
 
         aiService.triage(43L, req);
 
-        verify(llmClient).chat(eq("查我的预约"), eq("triage-43-def"), eq(List.of()), eq(43L), isNull());
+        verify(llmClient).chatWithSources(eq("查我的预约"), eq("triage-43-def"), eq(List.of()), eq(43L), isNull());
     }
 
     @Test
@@ -147,7 +147,7 @@ class AiServiceImplTest {
         when(aiDiagnosisSessionMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(session);
         when(departmentCacheService.getAllDepartments()).thenReturn(List.of(dept));
         when(patientMapper.selectById(50L)).thenReturn(patient);
-        when(llmClient.chatStream(eq("干咳两天"), eq("triage-50-xyz"), eq(List.of(dept)), eq(50L), eq("王小红"), any(Consumer.class)))
+        when(llmClient.chatStreamWithSources(eq("干咳两天"), eq("triage-50-xyz"), eq(List.of(dept)), eq(50L), eq("王小红"), any(BiConsumer.class)))
                 .thenReturn(expectedEmitter);
 
         AiTriageRequest req = new AiTriageRequest();
@@ -157,15 +157,17 @@ class AiServiceImplTest {
         SseEmitter actualEmitter = aiService.triageStream(50L, req);
         assertSame(expectedEmitter, actualEmitter);
 
-        // 触发流完成回调，确认异步落库与会话更新正常执行
-        ArgumentCaptor<Consumer<String>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
-        verify(llmClient).chatStream(eq("干咳两天"), eq("triage-50-xyz"), eq(List.of(dept)), eq(50L), eq("王小红"), callbackCaptor.capture());
-        callbackCaptor.getValue().accept("建议挂呼吸内科。");
+        // 触发流完成回调，确认正文与 RAG 参考依据同步异步落库
+        ArgumentCaptor<BiConsumer<String, String>> callbackCaptor = ArgumentCaptor.forClass(BiConsumer.class);
+        verify(llmClient).chatStreamWithSources(eq("干咳两天"), eq("triage-50-xyz"), eq(List.of(dept)), eq(50L), eq("王小红"), callbackCaptor.capture());
+        String sourcesJson = "[{\"docId\":1,\"title\":\"呼吸内科分诊指南\",\"score\":0.88}]";
+        callbackCaptor.getValue().accept("建议挂呼吸内科。", sourcesJson);
 
         ArgumentCaptor<AiDiagnosis> recordCaptor = ArgumentCaptor.forClass(AiDiagnosis.class);
         verify(aiDiagnosisMapper).insert(recordCaptor.capture());
         assertEquals("干咳两天", recordCaptor.getValue().getSymptomsInput());
         assertEquals("建议挂呼吸内科。", recordCaptor.getValue().getAiResponse());
+        assertEquals(sourcesJson, recordCaptor.getValue().getSourcesJson());
         verify(aiDiagnosisSessionMapper).update(isNull(), any(LambdaUpdateWrapper.class));
     }
 
@@ -178,6 +180,6 @@ class AiServiceImplTest {
         req.setSymptoms("头痛");
 
         assertThrows(BusinessException.class, () -> aiService.triageStream(50L, req));
-        verify(llmClient, never()).chatStream(any(), any(), any(), any(), any(), any());
+        verify(llmClient, never()).chatStreamWithSources(any(), any(), any(), any(), any(), any());
     }
 }

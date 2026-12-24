@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.agents.triage_agent import close_resources
-from app.api.v1 import chat
+from app.api.v1 import chat, knowledge
 from app.common.logger import setup_logging
 
 # 初始化日志配置
@@ -42,6 +42,7 @@ async def health_check():
 
 
 app.include_router(chat.router, prefix="/api/v1", tags=["对话"])
+app.include_router(knowledge.router, prefix="/api/v1/knowledge", tags=["知识库"])
 
 
 

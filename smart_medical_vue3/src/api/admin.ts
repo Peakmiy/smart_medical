@@ -33,4 +33,32 @@ export const adminApi = {
   getStatisticsOverview: (params?: { range?: 'recent' | 'past7' | 'week' }) =>
     api.get('/admin/statistics/overview', { params }),
   getAppointmentConfig: () => api.get('/appointments/config'),
+  // RAG 医疗知识库管理
+  getKnowledgeStats: () => api.get('/admin/knowledge/stats'),
+  getKnowledgeDocuments: (params?: any) => api.get('/admin/knowledge/documents', { params }),
+  getKnowledgeDocument: (id: number) => api.get(`/admin/knowledge/documents/${id}`),
+  createKnowledgeDocument: (data: any) => api.post('/admin/knowledge/documents', data),
+  updateKnowledgeDocument: (id: number, data: any) => api.put(`/admin/knowledge/documents/${id}`, data),
+  toggleKnowledgeDocumentStatus: (id: number) => api.put(`/admin/knowledge/documents/${id}/status`),
+  deleteKnowledgeDocument: (id: number) => api.delete(`/admin/knowledge/documents/${id}`),
+  uploadKnowledgeDocument: (file: File, category: string, title?: string) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('category', category)
+    if (title && title.trim()) {
+      formData.append('title', title.trim())
+    }
+    return api.post('/admin/knowledge/documents/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000
+    })
+  },
+  reindexKnowledgeDocument: (id: number) =>
+    api.post(`/admin/knowledge/documents/${id}/reindex`, null, { timeout: 60000 }),
+  rebuildKnowledgeIndex: () =>
+    api.post('/admin/knowledge/rebuild', null, { timeout: 180000 }),
+  importSeedKnowledgeDocuments: (rebuild = false) =>
+    api.post('/admin/knowledge/seed', null, { params: { rebuild }, timeout: 180000 }),
+  searchKnowledgeTest: (data: { query: string; category?: string; topK?: number; minScore?: number }) =>
+    api.post('/admin/knowledge/search-test', data, { timeout: 30000 }),
 }

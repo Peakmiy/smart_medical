@@ -1,0 +1,212 @@
+[
+  {
+    "id": "T01",
+    "category": "TRIAGE_GUIDE",
+    "query": "突然胸口压榨样剧痛超过20分钟，大汗淋漓还放射到左肩，该挂什么科还是去急诊？",
+    "expected_doc_keywords": ["呼吸", "消化", "心血管"],
+    "expected_fact_keywords": ["120", "急诊", "心血管内科", "压榨性"]
+  },
+  {
+    "id": "T02",
+    "category": "TRIAGE_GUIDE",
+    "query": "老人早上突然一侧嘴角歪斜、右手抬不起来、说话含糊不清怎么办？",
+    "expected_doc_keywords": ["神经", "内分泌", "肾内"],
+    "expected_fact_keywords": ["120", "脑卒中", "神经内科", "口角歪斜"]
+  },
+  {
+    "id": "T03",
+    "category": "TRIAGE_GUIDE",
+    "query": "两个月大的婴儿发烧38.2度，需要马上去医院吗？挂什么科？",
+    "expected_doc_keywords": ["儿科", "妇产科"],
+    "expected_fact_keywords": ["3个月以下", "38.0", "立即就医", "儿科"]
+  },
+  {
+    "id": "T04",
+    "category": "TRIAGE_GUIDE",
+    "query": "月经推迟两周后突然下腹撕裂样剧痛，伴阴道少量出血和头晕，有什么危险？",
+    "expected_doc_keywords": ["儿科", "妇产科"],
+    "expected_fact_keywords": ["宫外孕", "急诊", "120", "妇产科"]
+  },
+  {
+    "id": "T05",
+    "category": "TRIAGE_GUIDE",
+    "query": "右眼突然胀痛剧烈，看灯光周围有彩虹圈，还伴同侧头痛恶心，怎么处理？",
+    "expected_doc_keywords": ["眼科", "耳鼻喉", "口腔", "皮肤"],
+    "expected_fact_keywords": ["青光眼", "急诊", "眼科", "虹视"]
+  },
+  {
+    "id": "T06",
+    "category": "TRIAGE_GUIDE",
+    "query": "吃鱼卡了鱼刺喉咙刺痛吞咽困难，能吞饭团或者喝醋咽下去吗？",
+    "expected_doc_keywords": ["眼科", "耳鼻喉", "口腔", "皮肤"],
+    "expected_fact_keywords": ["严禁吞饭团", "耳鼻咽喉科", "异物"]
+  },
+  {
+    "id": "T07",
+    "category": "TRIAGE_GUIDE",
+    "query": "腰椎间盘突出老毛病突然出现会阴部麻木、排尿困难，需要急诊吗？",
+    "expected_doc_keywords": ["普外", "骨科", "泌尿外科"],
+    "expected_fact_keywords": ["马尾神经综合征", "急诊", "骨科"]
+  },
+  {
+    "id": "T08",
+    "category": "TRIAGE_GUIDE",
+    "query": "咽喉剧痛、流口水、吸气时有喉鸣和呼吸费力，是什么危急情况？",
+    "expected_doc_keywords": ["眼科", "耳鼻喉", "口腔", "皮肤"],
+    "expected_fact_keywords": ["急性会厌炎", "窒息", "120", "急诊"]
+  },
+  {
+    "id": "T09",
+    "category": "TRIAGE_GUIDE",
+    "query": "全身突发大片风团红斑，嘴唇肿了还觉得喉咙发紧呼吸困难怎么办？",
+    "expected_doc_keywords": ["眼科", "耳鼻喉", "口腔", "皮肤"],
+    "expected_fact_keywords": ["过敏性休克", "喉头水肿", "120", "急诊"]
+  },
+  {
+    "id": "T10",
+    "category": "TRIAGE_GUIDE",
+    "query": "青少年突然单侧阴囊剧烈疼痛伴肿胀，要挂什么科？黄金救治时间是多久？",
+    "expected_doc_keywords": ["普外", "骨科", "泌尿外科"],
+    "expected_fact_keywords": ["睾丸扭转", "6小时", "泌尿外科", "急诊"]
+  },
+  {
+    "id": "D01",
+    "category": "DRUG_MANUAL",
+    "query": "智齿发炎在吃甲硝唑片，期间和停药几天内不能喝酒？",
+    "expected_doc_keywords": ["眼耳鼻咽喉与口腔专科药品说明书"],
+    "expected_fact_keywords": ["7天", "双硫仑", "严禁饮", "甲硝唑"]
+  },
+  {
+    "id": "D02",
+    "category": "DRUG_MANUAL",
+    "query": "喝了藿香正气水之后能吃头孢或甲硝唑吗？喝完能开车吗？",
+    "expected_doc_keywords": ["常用抗感染与解热镇痛抗过敏药品说明书"],
+    "expected_fact_keywords": ["乙醇", "双硫仑", "不得驾驶", "头孢"]
+  },
+  {
+    "id": "D03",
+    "category": "DRUG_MANUAL",
+    "query": "奥美拉唑肠溶胶囊应该饭前吃还是饭后吃？可以嚼碎或拆开胶囊吃吗？",
+    "expected_doc_keywords": ["常用抗感染与解热镇痛抗过敏药品说明书"],
+    "expected_fact_keywords": ["早餐前", "空腹", "整粒吞服", "不可咀嚼"]
+  },
+  {
+    "id": "D04",
+    "category": "DRUG_MANUAL",
+    "query": "吃左甲状腺素钠片（优甲乐）可以用牛奶或豆浆送服吗？和钙片要间隔多久？",
+    "expected_doc_keywords": ["心血管与代谢内分泌常用药品说明书"],
+    "expected_fact_keywords": ["30~60分钟", "牛奶", "4小时", "空腹"]
+  },
+  {
+    "id": "D05",
+    "category": "DRUG_MANUAL",
+    "query": "长期吃盐酸二甲双胍缓释片，要做碘造影剂增强CT检查需要注意什么？",
+    "expected_doc_keywords": ["心血管与代谢内分泌常用药品说明书"],
+    "expected_fact_keywords": ["48小时", "造影剂", "肾功能", "整片吞服"]
+  },
+  {
+    "id": "D06",
+    "category": "DRUG_MANUAL",
+    "query": "血压降下来了，酒石酸美托洛尔片可以自己突然停药吗？",
+    "expected_doc_keywords": ["心血管与代谢内分泌常用药品说明书"],
+    "expected_fact_keywords": ["突然停药", "反跳", "逐步减量", "空腹"]
+  },
+  {
+    "id": "D07",
+    "category": "DRUG_MANUAL",
+    "query": "使用布地奈德吸入气雾剂后必须做什么动作来预防鹅口疮？它能用于哮喘急性急救吗？",
+    "expected_doc_keywords": ["呼吸与消化专科常用药品说明书"],
+    "expected_fact_keywords": ["漱口", "吐出", "鹅口疮", "急性"]
+  },
+  {
+    "id": "D08",
+    "category": "DRUG_MANUAL",
+    "query": "吃双歧杆菌三联活菌胶囊能用热水冲服吗？和阿莫西林或蒙脱石散要间隔多久？",
+    "expected_doc_keywords": ["呼吸与消化专科常用药品说明书"],
+    "expected_fact_keywords": ["40℃", "冷藏", "2小时", "抗生素"]
+  },
+  {
+    "id": "D09",
+    "category": "DRUG_MANUAL",
+    "query": "对磺胺类药物过敏可以吃塞来昔布胶囊吗？能和布洛芬一起吃吗？",
+    "expected_doc_keywords": ["皮肤", "骨科与泌尿专科药品说明书"],
+    "expected_fact_keywords": ["磺胺", "严禁使用", "布洛芬", "NSAIDs"]
+  },
+  {
+    "id": "D10",
+    "category": "DRUG_MANUAL",
+    "query": "给孩子吃对乙酰氨基酚混悬液退烧，两次至少间隔几小时？24小时最多几次？",
+    "expected_doc_keywords": ["儿科", "神经", "心理与中医专科药品说明书"],
+    "expected_fact_keywords": ["体重", "4~6小时", "4次", "肝损伤"]
+  },
+  {
+    "id": "H01",
+    "category": "HOSPITAL_GUIDE",
+    "query": "本院主任医师、副主任医师和主治医师的默认挂号费分别是多少钱？",
+    "expected_doc_keywords": ["挂号", "缴费", "退号退款规则指南"],
+    "expected_fact_keywords": ["50.00", "30.00", "15.00", "主任医师"]
+  },
+  {
+    "id": "H02",
+    "category": "HOSPITAL_GUIDE",
+    "query": "挂号下单后一直没付款，超过多少分钟会自动取消并释放号源？",
+    "expected_doc_keywords": ["挂号", "缴费", "退号退款规则指南"],
+    "expected_fact_keywords": ["15", "自动取消", "释放号源", "UNPAID"]
+  },
+  {
+    "id": "H03",
+    "category": "HOSPITAL_GUIDE",
+    "query": "已经支付挂号费但还没就诊，可以自助取消退费吗？就诊中还能退号吗？",
+    "expected_doc_keywords": ["挂号", "缴费", "退号退款规则指南"],
+    "expected_fact_keywords": ["全额", "REFUNDED", "就诊中", "不支持"]
+  },
+  {
+    "id": "H04",
+    "category": "HOSPITAL_GUIDE",
+    "query": "处方在线缴费后怎么到药房取药？已经发药核销的处方还能线上退费吗？",
+    "expected_doc_keywords": ["在线问诊", "电子病历", "药房取药核销流程"],
+    "expected_fact_keywords": ["取药核销码", "一楼", "DISPENSED", "不支持线上自助退费"]
+  },
+  {
+    "id": "H05",
+    "category": "HOSPITAL_GUIDE",
+    "query": "做碳13/碳14幽门螺杆菌呼气试验前，奥美拉唑和抗生素分别要停药多久？",
+    "expected_doc_keywords": ["检查检验前注意事项"],
+    "expected_fact_keywords": ["2 周", "4 周", "空腹", "碳13"]
+  },
+  {
+    "id": "H06",
+    "category": "HOSPITAL_GUIDE",
+    "query": "做无痛胃镜检查前要禁食禁水几小时？需要家属陪同吗？做完能自己开车吗？",
+    "expected_doc_keywords": ["检查检验前注意事项"],
+    "expected_fact_keywords": ["8 小时", "4 小时", "家属陪同", "24 小时"]
+  },
+  {
+    "id": "H07",
+    "category": "HOSPITAL_GUIDE",
+    "query": "做肝胆胰脾B超和泌尿系膀胱B超，哪个需要空腹、哪个需要憋尿？",
+    "expected_doc_keywords": ["检查检验前注意事项"],
+    "expected_fact_keywords": ["肝", "空腹", "泌尿系", "憋尿"]
+  },
+  {
+    "id": "H08",
+    "category": "HOSPITAL_GUIDE",
+    "query": "体内装有心脏起搏器可以做磁共振（MRI）检查吗？",
+    "expected_doc_keywords": ["检查检验前注意事项"],
+    "expected_fact_keywords": ["心脏起搏器", "严禁", "金属"]
+  },
+  {
+    "id": "H09",
+    "category": "HOSPITAL_GUIDE",
+    "query": "本院上午门诊、下午门诊以及抽血化验窗口的开放时间分别是几点？",
+    "expected_doc_keywords": ["门诊楼层分布", "就诊时间"],
+    "expected_fact_keywords": ["08:00", "14:00", "07:30", "24 小时"]
+  },
+  {
+    "id": "H10",
+    "category": "HOSPITAL_GUIDE",
+    "query": "本院西药房取药窗口、儿科诊区和口腔科分别在门诊大楼几楼？",
+    "expected_doc_keywords": ["门诊楼层分布", "就诊时间"],
+    "expected_fact_keywords": ["1 楼", "3 楼", "4 楼", "西药房"]
+  }
+]

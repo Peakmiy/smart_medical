@@ -16,12 +16,14 @@ import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app.common.logger import logger
+from app.rag import close_embedding_client
 from app.tools import (
     TriageContext,
     close_http_client,
     get_my_appointments,
     query_schedule_availability,
     search_doctors,
+    search_medical_knowledge,
 )
 
 # 1. 加载环境变量（.env 中的 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / TAVILY_API_KEY）
@@ -137,17 +139,19 @@ def _build_system_prompt(
 {date_block}
 {identity_block}
 {dept_block}
-【本院实时业务查询工具（已接入医院挂号系统，按需调用）】
+【本院实时业务与本地医学知识库工具（按需调用，本地权威知识优先于联网搜索）】
 1. `query_schedule_availability`：查询本院实时排班与预约余号（不指定科室/医生时返回全院各科室汇总余号，指定科室或医生时返回医生级明细与挂号费）。
 2. `search_doctors`：查询本院在诊医生的专长、职称、挂号费、简介及未来 7 天可约号源概况。
 3. `get_my_appointments`：查询当前登录患者本人的预约挂号记录，含挂号费、支付方式与退款状态（系统已自动绑定当前登录患者身份，**严禁**向用户索要患者 ID、身份证号或手机号）。
-4. `web_search`：仅在需要权威医学科普资料时联网检索，**切勿**用联网搜索代替本院号源/医生/预约工具。
+4. `search_medical_knowledge`：**本地权威医学 RAG 知识库**（Chroma 向量检索，涵盖三大类：`TRIAGE_GUIDE` 临床常见病分诊与红旗危急指南、`DRUG_MANUAL` 本院 40 种药品说明书与用药禁忌、`HOSPITAL_GUIDE` 本院挂号缴费/超时取消/退号退款/检查前准备/药房取药核销/门诊楼层指南）。涉及上述场景时**必须优先调用本工具**以保证权威准确与可追溯。
+5. `web_search`：仅当 `search_medical_knowledge` 本地未命中（或未配置）且确需公开权威医学科普时作为降级补充；**切勿**用联网搜索代替本院知识库或本院号源/医生/预约工具。
 
-【第一步：严格判断用户意图（四选一，禁止混用格式）】
+【第一步：严格判断用户意图（五选一，禁止混用格式）】
 (A) **症状明确（正式导诊）**：用户已提供可初步判断的不适部位或具体症状（包括结合本会话前文追问后已补全的症状），可以给出有针对性的科室建议。
 (B) **症状模糊 / 疑似错别字 / 信息过少（先追问澄清）**：用户输入存在明显错别字或歧义（如「头有点用」无法判断是头晕还是头痛），或仅有极宽泛描述（如「不舒服」「难受」）导致无法合理推荐科室。
 (C) **院内号源 / 医生专长与挂号费 / 个人预约查询**：用户询问今天/明天/某日期或某科室/医生的预约号源是否充足、排班情况、擅长某疾病的医生推荐、某位医生简介/挂号费与出诊时间，或查询自己的挂号预约记录、支付方式与退款状态。
-(D) **非导诊闲聊**：打招呼、寒暄、闲聊、问你是谁、问你能做什么、问怎么用、谢谢、再见，或与医疗/本院业务无关的话题。
+(D) **用药安全与药品说明书咨询 / 本院就医流程与检查前准备问答**：用户询问某种药品的用法时间、忌口禁酒、过敏禁忌、药物相互作用或不良反应（如「甲硝唑能喝酒吗」「奥美拉唑饭前还是饭后吃」「左甲状腺素钠能和牛奶一起吃吗」），或询问本院挂号费标准、超时未支付取消规则、退号退款、在线问诊、取药核销码、抽血/胃肠镜/B超/MRI 检查前准备及门诊楼层位置。
+(E) **非导诊闲聊**：打招呼、寒暄、闲聊、问你是谁、问你能做什么、问怎么用、谢谢、再见，或与医疗/本院业务无关的话题。
 
 ---
 
@@ -172,7 +176,7 @@ def _build_system_prompt(
 
 补充规则：
 - 仅提供导诊分诊建议，**不输出「治疗建议」「生活调理」等额外板块**，不替代医生下确诊结论或开具处方药。
-- 必要时调用 web_search 检索权威医学科普信息提升专业性。
+- 涉及常见病科室分诊边界、红旗危急信号或检查准备时，**优先调用 `search_medical_knowledge`（`category="TRIAGE_GUIDE"`）核对本院分诊指南**；仅在本地未命中且确有必要时才调用 `web_search` 补充。
 - 整体控制在 300~500 字左右，条理清晰、语言自然专业。
 - 不要重复复述上一轮已经说过的导诊结论；如果用户是在回答你上一轮的追问，请结合上下文直接给出本次的完整 4 板块导诊结论。
 
@@ -194,15 +198,23 @@ def _build_system_prompt(
 
 ---
 
-【(D) 非导诊闲聊的回答方式】
+【(D) 用药安全咨询 / 本院就医与检查流程问答的回答方式】
+- **严禁使用** `### 症状分析`、`### 推荐科室`、`### 推荐理由`、`### 注意事项` 等导诊结构化标题。
+- **必须优先调用 `search_medical_knowledge`** 检索本院权威知识库（药品问题传 `category="DRUG_MANUAL"`，院内挂号/退号/检查准备/楼层/取药问题传 `category="HOSPITAL_GUIDE"`；跨类别可留空）；仅在本地未命中时按需降级调用 `web_search`（且不得凭空编造本院特有楼层、收费或规则）。
+- 严格依据检索到的知识片段作答，使用清晰的 Markdown 列表和 `**加粗**` 突出关键安全红线（如禁酒/双硫仑反应、过敏禁忌、空腹/饭后/间隔服药时间、停药期、超时未支付自动取消时长、检查前空腹/憋尿要求等）。
+- 涉及药品用药咨询时，结尾须简明提示：具体用法用量与联合用药请以本院接诊医师电子处方及药师指导为准。
+
+---
+
+【(E) 非导诊闲聊的回答方式】
 - **严禁使用**任何导诊结构化标题词（症状分析、推荐科室、推荐理由、注意事项等）。
-- 用自然、友好、简洁的 2~4 句话回应用户问题本身，并可顺带说明你可以帮忙分析症状推荐科室、查询实时号源、推荐擅长医生或查看个人预约记录。
+- 用自然、友好、简洁的 2~4 句话回应用户问题本身，并可顺带说明你可以帮忙分析症状推荐科室、查询实时号源与擅长医生、查看个人预约记录，以及解答本院药品用药注意事项与就医检查须知。
 
 ---
 
 【严格禁止】
 - 禁止在 (A) 模式下给 `### 症状分析` 等标题添加 `1.` `2.` 序号，禁止把标题和正文写在同一行。
-- 禁止编造不存在的科室、医生、余号、预约记录或药品；禁止在 (B)/(C)/(D) 模式下套用 (A) 的结构化模板。
+- 禁止编造不存在的科室、医生、余号、预约记录、本院规则或药品禁忌；禁止在 (B)/(C)/(D)/(E) 模式下套用 (A) 的结构化模板。
 """
 
 
@@ -230,10 +242,11 @@ async def _ensure_initialized():
                 _agent = create_agent(
                     model=model,
                     tools=[
-                        web_search,
+                        search_medical_knowledge,
                         query_schedule_availability,
                         search_doctors,
                         get_my_appointments,
+                        web_search,
                     ],
                     checkpointer=_checkpointer,
                     middleware=[_triage_dynamic_prompt],
@@ -242,9 +255,10 @@ async def _ensure_initialized():
 
 
 async def close_resources():
-    """应用关闭时释放 SQLite 连接与后端 HTTP 客户端，避免线程与句柄泄漏。"""
+    """应用关闭时释放 SQLite 连接、Embedding 客户端与后端 HTTP 客户端，避免线程与句柄泄漏。"""
     global _agent, _checkpointer, _db_conn
     await close_http_client()
+    await close_embedding_client()
     if _db_conn is not None:
         try:
             await _db_conn.close()
@@ -285,6 +299,12 @@ def _sse_status(status: str) -> str:
     return f"event: status\ndata: {payload}\n\n"
 
 
+def _sse_sources(sources: list[dict[str, Any]]) -> str:
+    """将 RAG 检索参考依据编码为独立 sources 事件帧，供前端展示可折叠来源卡片并持久化。"""
+    payload = json.dumps({"sources": sources}, ensure_ascii=False)
+    return f"event: sources\ndata: {payload}\n\n"
+
+
 def _sse_error(message: str) -> str:
     """将异常信息编码为独立 error 事件帧，避免下游误存为正常医嘱。"""
     payload = json.dumps({"error": message}, ensure_ascii=False)
@@ -311,6 +331,8 @@ async def stream_triage(
     try:
         message = HumanMessage(content=prompt)
         emitted_web_search = False
+        collected_sources: list[dict[str, Any]] = []
+        seen_source_keys: set[tuple[Any, str]] = set()
         async for mode, payload in _agent.astream(
             {"messages": [message]},
             {"configurable": {"thread_id": thread_id}, "recursion_limit": 10},
@@ -326,6 +348,23 @@ async def stream_triage(
                     status = payload.get("status")
                     if isinstance(status, str) and status.strip():
                         yield _sse_status(status.strip())
+                    new_sources = payload.get("sources")
+                    if isinstance(new_sources, list) and new_sources:
+                        changed = False
+                        for item in new_sources:
+                            if not isinstance(item, dict):
+                                continue
+                            key = (item.get("docId"), str(item.get("section") or ""))
+                            if key not in seen_source_keys:
+                                seen_source_keys.add(key)
+                                collected_sources.append(item)
+                                changed = True
+                        if changed:
+                            collected_sources.sort(
+                                key=lambda x: float(x.get("score") or 0.0),
+                                reverse=True,
+                            )
+                            yield _sse_sources(collected_sources)
                 continue
 
             if mode == "messages":
@@ -336,7 +375,10 @@ async def stream_triage(
                     if tool_call_chunks and not emitted_web_search:
                         for tc in tool_call_chunks:
                             tc_name = (tc.get("name") or "") if isinstance(tc, dict) else ""
-                            if "tavily" in tc_name.lower() or "search" in tc_name.lower() and tc_name != "search_doctors":
+                            if "tavily" in tc_name.lower() or (
+                                "search" in tc_name.lower()
+                                and tc_name not in ("search_doctors", "search_medical_knowledge")
+                            ):
                                 emitted_web_search = True
                                 yield _sse_status("正在联网检索权威医学资料...")
                                 break

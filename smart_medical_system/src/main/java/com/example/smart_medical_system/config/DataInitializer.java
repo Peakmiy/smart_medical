@@ -7,6 +7,7 @@ import com.example.smart_medical_system.entity.Patient;
 import com.example.smart_medical_system.mapper.AdminMapper;
 import com.example.smart_medical_system.mapper.DoctorMapper;
 import com.example.smart_medical_system.mapper.PatientMapper;
+import com.example.smart_medical_system.service.KnowledgeDocumentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
@@ -22,6 +23,7 @@ public class DataInitializer implements CommandLineRunner {
     private final DoctorMapper doctorMapper;
     private final PatientMapper patientMapper;
     private final PasswordEncoder passwordEncoder;
+    private final KnowledgeDocumentService knowledgeDocumentService;
 
     /** init.sql 中种子数据使用的占位哈希（仅在仍为占位值时初始化，避免重启覆盖真实密码） */
     private static final String PLACEHOLDER_HASH =
@@ -32,6 +34,16 @@ public class DataInitializer implements CommandLineRunner {
         initAdminPasswordIfPlaceholder();
         initDoctorPasswordsIfPlaceholder();
         initPatientPasswordsIfPlaceholder();
+        initKnowledgeSeedDocumentsIfEmpty();
+    }
+
+    private void initKnowledgeSeedDocumentsIfEmpty() {
+        try {
+            knowledgeDocumentService.importSeedDocumentsIfEmpty();
+        } catch (Exception ex) {
+            log.warn("自动导入医疗 RAG 种子知识文档跳过（若为老库请先执行 db/migration_rag_knowledge.sql）: {}",
+                    ex.getMessage());
+        }
     }
 
     private void initAdminPasswordIfPlaceholder() {

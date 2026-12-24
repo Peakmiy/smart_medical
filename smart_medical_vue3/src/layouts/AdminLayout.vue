@@ -36,6 +36,10 @@
         <el-icon><Calendar /></el-icon>
         <span>排班管理</span>
       </el-menu-item>
+      <el-menu-item index="/admin/knowledge">
+        <el-icon><Reading /></el-icon>
+        <span>知识库管理</span>
+      </el-menu-item>
       <el-menu-item index="/admin/statistics">
         <el-icon><TrendCharts /></el-icon>
         <span>数据统计</span>
@@ -80,7 +84,7 @@
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { DataAnalysis, OfficeBuilding, UserFilled, Avatar, FirstAidKit, Tickets, Calendar, TrendCharts, User, SwitchButton } from '@element-plus/icons-vue'
+import { DataAnalysis, OfficeBuilding, UserFilled, Avatar, FirstAidKit, Tickets, Calendar, Reading, TrendCharts, User, SwitchButton } from '@element-plus/icons-vue'
 
 const route = useRoute(), router = useRouter(), store = useUserStore()
 onMounted(() => store.refresh())

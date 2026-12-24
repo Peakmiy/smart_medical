@@ -13,6 +13,7 @@ public class AiDiagnosis {
     private Long sessionId;
     private String symptomsInput;
     private String aiResponse;
+    private String sourcesJson;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 }

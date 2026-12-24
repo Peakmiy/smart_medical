@@ -165,12 +165,15 @@ public class AiServiceImpl implements AiService {
         SessionRef ref = resolveSession(patientId, req.getSessionId());
         List<Department> departments = departmentCacheService.getAllDepartments();
         String patientName = resolvePatientName(patientId);
-        String aiContent = llmClient.chat(
+        LlmClient.ChatResult chatResult = llmClient.chatWithSources(
                 req.getSymptoms(), ref.session().getThreadId(), departments, patientId, patientName);
-        saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent);
+        String aiContent = chatResult != null ? chatResult.content() : null;
+        String sourcesJson = chatResult != null ? chatResult.sourcesJson() : null;
+        saveMessage(patientId, ref.session(), req.getSymptoms(), aiContent, sourcesJson);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("content", aiContent);
+        result.put("sourcesJson", sourcesJson);
         result.put("sessionId", ref.session().getId());
         result.put("threadId", ref.session().getThreadId());
         return result;
@@ -185,13 +188,13 @@ public class AiServiceImpl implements AiService {
         String patientName = resolvePatientName(patientId);
         AiDiagnosisSession session = ref.session();
         String symptoms = req.getSymptoms();
-        return llmClient.chatStream(
+        return llmClient.chatStreamWithSources(
                 symptoms,
                 session.getThreadId(),
                 departments,
                 patientId,
                 patientName,
-                aiContent -> saveMessage(patientId, session, symptoms, aiContent)
+                (aiContent, sourcesJson) -> saveMessage(patientId, session, symptoms, aiContent, sourcesJson)
         );
     }
 
@@ -250,14 +253,18 @@ public class AiServiceImpl implements AiService {
         return new SessionRef(createSession(patientId));
     }
 
-    /** 保存单条问答，更新会话标题与计数 */
-    private void saveMessage(Long patientId, AiDiagnosisSession session, String symptoms, String aiContent) {
+    /** 保存单条问答（含可选 RAG 参考依据），更新会话标题与计数 */
+    private void saveMessage(Long patientId, AiDiagnosisSession session, String symptoms,
+                             String aiContent, String sourcesJson) {
         if (aiContent == null || aiContent.isBlank()) return;
         AiDiagnosis record = new AiDiagnosis();
         record.setPatientId(patientId);
         record.setSessionId(session.getId());
         record.setSymptomsInput(symptoms);
         record.setAiResponse(aiContent);
+        if (sourcesJson != null && !sourcesJson.isBlank()) {
+            record.setSourcesJson(sourcesJson);
+        }
         aiDiagnosisMapper.insert(record);
 
         String title = symptoms == null ? "新对话"

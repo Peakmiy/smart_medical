@@ -8,6 +8,11 @@ from dotenv import load_dotenv
 from langchain.tools import ToolRuntime, tool
 
 from app.common.logger import logger
+from app.rag import (
+    EmbeddingNotConfiguredError,
+    get_knowledge_store,
+    normalize_category,
+)
 
 load_dotenv()
 
@@ -71,6 +76,18 @@ def _emit_status(runtime: ToolRuntime[TriageContext] | None, text: str) -> None:
             writer({"status": text})
         except Exception:
             logger.debug("发送工具状态事件失败（已忽略）", exc_info=True)
+
+
+def _emit_sources(runtime: ToolRuntime[TriageContext] | None, sources: list[dict[str, Any]]) -> None:
+    """通过 LangGraph custom stream 向前端实时推送 RAG 参考依据列表。"""
+    if runtime is None or not sources:
+        return
+    writer = getattr(runtime, "stream_writer", None)
+    if callable(writer):
+        try:
+            writer({"sources": sources})
+        except Exception:
+            logger.debug("发送参考依据事件失败（已忽略）", exc_info=True)
 
 
 async def _call_backend_get(path: str, params: dict[str, Any] | None = None) -> str:
@@ -259,4 +276,114 @@ async def get_my_appointments(
             "upcomingOnly": str(bool(upcoming_only)).lower(),
             "limit": min(max(limit, 1), 15),
         },
+    )
+
+
+@tool
+async def search_medical_knowledge(
+    runtime: ToolRuntime[TriageContext],
+    query: str,
+    category: str | None = None,
+    top_k: int = 4,
+) -> str:
+    """检索本院本地权威医疗 RAG 知识库（Chroma 向量库），优先于联网搜索使用。
+
+    适用场景：
+    1. 临床分诊与红旗危急预警核对（category="TRIAGE_GUIDE"）：常见症状对应本院科室边界、需立即急诊/120 的红旗信号、初诊前准备。
+    2. 本院药品说明书与用药安全咨询（category="DRUG_MANUAL"）：适应症、用法时间（空腹/饭后/睡前）、过敏与高危禁忌（如禁酒/双硫仑反应）、药物相互作用与特殊人群提醒。
+    3. 本院就医流程、检查前准备与楼层规则（category="HOSPITAL_GUIDE"）：挂号费分级、15分钟超时取消、退号退款、在线问诊、处方缴费与取药核销码、抽血/胃肠镜/B超/MRI准备要求、门诊楼层与急诊区分。
+
+    参数说明：
+    - query: 检索查询语句，建议提炼核心症状、药品名或就医规则关键词（如「甲硝唑 喝酒 禁忌」「胃镜检查前 空腹 停药」「胸痛 红旗 急诊」）。
+    - category: 可选知识库分类过滤，仅支持 TRIAGE_GUIDE、DRUG_MANUAL、HOSPITAL_GUIDE；跨类别或不确定时请留空。
+    - top_k: 返回最相关片段数量，默认 4，最大 6。
+    """
+    norm_cat = normalize_category(category)
+    status_map = {
+        "DRUG_MANUAL": "正在检索院内药品说明书知识库...",
+        "HOSPITAL_GUIDE": "正在检索本院就医指南与规则...",
+        "TRIAGE_GUIDE": "正在检索临床分诊与红旗指南...",
+    }
+    _emit_status(runtime, status_map.get(norm_cat or "", "正在检索院内医学知识库..."))
+    logger.info(
+        f"[Tool:search_medical_knowledge] query={query!r}, category={norm_cat}, top_k={top_k}"
+    )
+
+    store = get_knowledge_store()
+    try:
+        hits = await store.search(
+            query=query,
+            category=norm_cat,
+            top_k=min(max(top_k, 1), 6),
+        )
+    except EmbeddingNotConfiguredError as exc:
+        logger.warning(f"[Tool:search_medical_knowledge] Embedding 未配置，降级提示: {exc}")
+        return json.dumps(
+            {
+                "hit": False,
+                "configured": False,
+                "message": "本地院内医学知识库尚未完成向量配置，若需权威医学科普可改用 web_search 补充。",
+            },
+            ensure_ascii=False,
+        )
+    except Exception as exc:
+        logger.exception("[Tool:search_medical_knowledge] 向量检索异常")
+        return json.dumps(
+            {
+                "hit": False,
+                "configured": True,
+                "message": f"本地知识库检索暂时异常（{exc}），如需公开医学科普可改用 web_search 补充。",
+            },
+            ensure_ascii=False,
+        )
+
+    if not hits:
+        return json.dumps(
+            {
+                "hit": False,
+                "configured": True,
+                "message": "本地院内医学知识库未检索到高于相似度阈值的相关片段；若为开放域科普问题可调用 web_search 补充，切勿编造本院特有规则。",
+            },
+            ensure_ascii=False,
+        )
+
+    ui_sources: list[dict[str, Any]] = []
+    seen_keys: set[tuple[Any, str]] = set()
+    passages: list[dict[str, Any]] = []
+
+    for h in hits:
+        passages.append(
+            {
+                "docId": h.get("doc_id"),
+                "title": h.get("title"),
+                "category": h.get("category"),
+                "categoryLabel": h.get("category_label"),
+                "section": h.get("section"),
+                "score": h.get("score"),
+                "content": h.get("content"),
+            }
+        )
+        key = (h.get("doc_id"), str(h.get("section") or ""))
+        if key not in seen_keys:
+            seen_keys.add(key)
+            ui_sources.append(
+                {
+                    "docId": h.get("doc_id"),
+                    "title": h.get("title"),
+                    "category": h.get("category"),
+                    "categoryLabel": h.get("category_label"),
+                    "section": h.get("section"),
+                    "score": h.get("score"),
+                    "snippet": h.get("snippet"),
+                }
+            )
+
+    _emit_sources(runtime, ui_sources)
+    return json.dumps(
+        {
+            "hit": True,
+            "total": len(passages),
+            "passages": passages,
+        },
+        ensure_ascii=False,
     )

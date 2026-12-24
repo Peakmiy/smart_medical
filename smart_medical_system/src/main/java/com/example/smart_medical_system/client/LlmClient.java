@@ -34,6 +34,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,6 +42,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 @Slf4j
@@ -101,8 +103,28 @@ public class LlmClient {
     public enum EventType {
         DELTA,
         STATUS,
+        SOURCES,
         ERROR,
         DONE
+    }
+
+    /** 同步导诊结果（包含正文及可选 RAG 参考依据 JSON 数组）。 */
+    public static final class ChatResult {
+        private final String content;
+        private final String sourcesJson;
+
+        public ChatResult(String content, String sourcesJson) {
+            this.content = content;
+            this.sourcesJson = sourcesJson;
+        }
+
+        public String content() {
+            return content;
+        }
+
+        public String sourcesJson() {
+            return sourcesJson;
+        }
     }
 
     public record AgentStreamEvent(EventType type, String content) {
@@ -112,6 +134,10 @@ public class LlmClient {
 
         public static AgentStreamEvent status(String status) {
             return new AgentStreamEvent(EventType.STATUS, status);
+        }
+
+        public static AgentStreamEvent sources(String sourcesArrayJson) {
+            return new AgentStreamEvent(EventType.SOURCES, sourcesArrayJson);
         }
 
         public static AgentStreamEvent error(String message) {
@@ -156,21 +182,30 @@ public class LlmClient {
     /** 非流式（含本院科室目录、当前登录患者 ID 与姓名）：调用导诊 agent，返回完整文本。 */
     public String chat(String symptoms, String threadId, List<Department> departments,
                        Long patientId, String patientName) {
+        return chatWithSources(symptoms, threadId, departments, patientId, patientName).content();
+    }
+
+    /** 非流式（含本院科室目录、当前登录患者 ID、姓名及 RAG 参考依据）。 */
+    public ChatResult chatWithSources(String symptoms, String threadId, List<Department> departments,
+                                      Long patientId, String patientName) {
         long readTimeoutMs = Math.max(config.getAgent().getReadTimeoutMs(), 5000L);
         StringBuilder full = new StringBuilder();
+        AtomicReference<String> latestSources = new AtomicReference<>();
         try {
             streamAgent(symptoms, threadId, departments, patientId, patientName)
                     .takeUntil(event -> event.type() == EventType.DONE || event.type() == EventType.ERROR)
                     .doOnNext(event -> {
                         if (event.type() == EventType.DELTA) {
                             full.append(event.content());
+                        } else if (event.type() == EventType.SOURCES) {
+                            latestSources.set(event.content());
                         } else if (event.type() == EventType.ERROR) {
                             throw new BusinessException(ErrorCode.INTERNAL_ERROR, event.content());
                         }
                     })
                     .then()
                     .block(Duration.ofMillis(readTimeoutMs + 5000L));
-            return full.toString();
+            return new ChatResult(full.toString(), latestSources.get());
         } catch (Exception ex) {
             Throwable cause = Exceptions.unwrap(ex);
             if (cause instanceof BusinessException be) {
@@ -186,18 +221,29 @@ public class LlmClient {
 
     // ---------- 异步响应式流式透传（POST /api/ai/triage/stream） ----------
 
-    /**
-     * 异步流式透传：通过 WebClient 非阻塞消费 Python Agent SSE 流并桥接到 SseEmitter，
-     * 立即释放 Tomcat 工作线程；流正常完成后在非阻塞调度线程池执行 onCompleteContent 落库回调；
-     * 客户端断开或超时时第一时间取消上游 HTTP 请求。
-     */
+    /** 异步流式透传（仅回调完整正文，保持向后兼容）。 */
     public SseEmitter chatStream(String symptoms, String threadId, List<Department> departments,
                                  Long patientId, String patientName,
                                  Consumer<String> onCompleteContent) {
+        BiConsumer<String, String> callback = onCompleteContent == null
+                ? null
+                : (content, sourcesJson) -> onCompleteContent.accept(content);
+        return chatStreamWithSources(symptoms, threadId, departments, patientId, patientName, callback);
+    }
+
+    /**
+     * 异步流式透传：通过 WebClient 非阻塞消费 Python Agent SSE 流并桥接到 SseEmitter，
+     * 立即释放 Tomcat 工作线程；流正常完成后在非阻塞调度线程池执行 onCompleteWithSources 落库回调（含正文与 RAG 来源）；
+     * 客户端断开或超时时第一时间取消上游 HTTP 请求。
+     */
+    public SseEmitter chatStreamWithSources(String symptoms, String threadId, List<Department> departments,
+                                            Long patientId, String patientName,
+                                            BiConsumer<String, String> onCompleteWithSources) {
         long sseTimeoutMs = Math.max(config.getAgent().getSseTimeoutMs(), 10000L);
         SseEmitter emitter = createSseEmitter(sseTimeoutMs);
 
         StringBuilder full = new StringBuilder();
+        AtomicReference<String> latestSources = new AtomicReference<>();
         AtomicBoolean finished = new AtomicBoolean(false);
         AtomicBoolean failed = new AtomicBoolean(false);
         AtomicReference<Disposable> subscriptionRef = new AtomicReference<>();
@@ -238,10 +284,10 @@ public class LlmClient {
                 .publishOn(deliveryScheduler)
                 .subscribe(
                         event -> handleStreamEvent(
-                                event, threadId, emitter, full, finished, failed, cancelUpstream, onCompleteContent
+                                event, threadId, emitter, full, latestSources, finished, failed, cancelUpstream, onCompleteWithSources
                         ),
                         err -> handleStreamError(err, threadId, emitter, finished, failed, cancelUpstream),
-                        () -> finishStreamSuccess(emitter, full, finished, failed, cancelUpstream, onCompleteContent)
+                        () -> finishStreamSuccess(emitter, full, latestSources, finished, failed, cancelUpstream, onCompleteWithSources)
                 );
 
         subscriptionRef.set(disposable);
@@ -304,6 +350,158 @@ public class LlmClient {
         }
     }
 
+    // ---------- RAG 医疗知识库管理内部接口调用 ----------
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> getKnowledgeStats() {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/stats";
+        return executeKnowledgeRequest(
+                webClient.get()
+                        .uri(URI.create(url))
+                        .headers(this::applyInternalAuthHeader),
+                Duration.ofSeconds(10),
+                Map.class
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> upsertKnowledgeDocument(Long docId, String title, String category,
+                                                       String content, String source) {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/upsert";
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("doc_id", docId);
+        body.put("title", title);
+        body.put("category", category);
+        body.put("content", content);
+        if (source != null && !source.isBlank()) {
+            body.put("source", source.trim());
+        }
+        return executeKnowledgeRequest(
+                webClient.post()
+                        .uri(URI.create(url))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .headers(this::applyInternalAuthHeader)
+                        .bodyValue(body),
+                Duration.ofSeconds(60),
+                Map.class
+        );
+    }
+
+    public void deleteKnowledgeDocument(Long docId) {
+        if (docId == null) {
+            return;
+        }
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/documents/" + docId;
+        executeKnowledgeRequest(
+                webClient.delete()
+                        .uri(URI.create(url))
+                        .headers(this::applyInternalAuthHeader),
+                Duration.ofSeconds(15),
+                Map.class
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> rebuildKnowledgeIndex(List<Map<String, Object>> documents) {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/rebuild";
+        Map<String, Object> body = Map.of("documents", documents == null ? Collections.emptyList() : documents);
+        return executeKnowledgeRequest(
+                webClient.post()
+                        .uri(URI.create(url))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .headers(this::applyInternalAuthHeader)
+                        .bodyValue(body),
+                Duration.ofSeconds(180),
+                Map.class
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> searchKnowledgeTest(String query, String category, int topK, double minScore) {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/search";
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("query", query);
+        if (category != null && !category.isBlank()) {
+            body.put("category", category.trim());
+        }
+        body.put("top_k", topK);
+        body.put("min_score", minScore);
+        return executeKnowledgeRequest(
+                webClient.post()
+                        .uri(URI.create(url))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .headers(this::applyInternalAuthHeader)
+                        .bodyValue(body),
+                Duration.ofSeconds(30),
+                Map.class
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    public String parseKnowledgePdf(String filename, byte[] pdfBytes) {
+        String url = config.getAgent().getBaseUrl() + "/api/v1/knowledge/parse-pdf";
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("filename", filename);
+        body.put("content_base64", Base64.getEncoder().encodeToString(pdfBytes));
+        Map<String, Object> resp = executeKnowledgeRequest(
+                webClient.post()
+                        .uri(URI.create(url))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .headers(this::applyInternalAuthHeader)
+                        .bodyValue(body),
+                Duration.ofSeconds(45),
+                Map.class
+        );
+        Object content = resp != null ? resp.get("content") : null;
+        if (content == null || content.toString().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "PDF 文件中未提取到有效文本内容");
+        }
+        return content.toString();
+    }
+
+    private <T> T executeKnowledgeRequest(WebClient.RequestHeadersSpec<?> spec,
+                                          Duration timeout,
+                                          Class<T> responseType) {
+        try {
+            return spec.retrieve()
+                    .onStatus(status -> !status.is2xxSuccessful(), resp -> resp.bodyToMono(String.class)
+                            .defaultIfEmpty("")
+                            .flatMap(errBody -> Mono.error(new AgentHttpException(resp.statusCode().value(), errBody))))
+                    .bodyToMono(responseType)
+                    .timeout(timeout)
+                    .block();
+        } catch (Exception ex) {
+            Throwable cause = Exceptions.unwrap(ex);
+            if (cause instanceof BusinessException be) {
+                throw be;
+            }
+            if (cause instanceof AgentHttpException ahe) {
+                String detail = extractFastApiDetail(ahe.getMessage());
+                ErrorCode code = ahe.getStatusCode() == 400 ? ErrorCode.BAD_REQUEST : ErrorCode.INTERNAL_ERROR;
+                throw new BusinessException(code, detail);
+            }
+            log.error("调用 RAG 知识库服务失败: {}", cause.getMessage(), cause);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "无法连接 AI 知识库服务，请确认 smart_medical_agent 已启动");
+        }
+    }
+
+    private String extractFastApiDetail(String rawMessage) {
+        if (rawMessage == null || rawMessage.isBlank()) {
+            return "知识库服务处理失败";
+        }
+        int jsonStart = rawMessage.indexOf('{');
+        if (jsonStart >= 0) {
+            try {
+                JsonNode node = objectMapper.readTree(rawMessage.substring(jsonStart));
+                if (node.isObject() && node.has("detail") && node.get("detail").isTextual()) {
+                    return node.get("detail").asText();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return rawMessage;
+    }
+
     // ---------- 内部辅助 ----------
 
     protected SseEmitter createSseEmitter(long timeoutMs) {
@@ -314,10 +512,11 @@ public class LlmClient {
                                    String threadId,
                                    SseEmitter emitter,
                                    StringBuilder full,
+                                   AtomicReference<String> latestSources,
                                    AtomicBoolean finished,
                                    AtomicBoolean failed,
                                    Runnable cancelUpstream,
-                                   Consumer<String> onCompleteContent) {
+                                   BiConsumer<String, String> onCompleteWithSources) {
         if (finished.get()) {
             cancelUpstream.run();
             return;
@@ -333,6 +532,11 @@ public class LlmClient {
                     String jsonFrame = objectMapper.writeValueAsString(Map.of("status", event.content()));
                     emitter.send(SseEmitter.event().name("status").data(jsonFrame, TEXT_PLAIN_UTF8));
                 }
+                case SOURCES -> {
+                    latestSources.set(event.content());
+                    String jsonFrame = "{\"sources\":" + event.content() + "}";
+                    emitter.send(SseEmitter.event().name("sources").data(jsonFrame, TEXT_PLAIN_UTF8));
+                }
                 case ERROR -> {
                     if (finished.compareAndSet(false, true)) {
                         failed.set(true);
@@ -342,7 +546,7 @@ public class LlmClient {
                         completeSafely(emitter);
                     }
                 }
-                case DONE -> finishStreamSuccess(emitter, full, finished, failed, cancelUpstream, onCompleteContent);
+                case DONE -> finishStreamSuccess(emitter, full, latestSources, finished, failed, cancelUpstream, onCompleteWithSources);
             }
         } catch (Exception ex) {
             // 客户端断开连接时写出失败，立即中止上游流并不落库
@@ -380,21 +584,22 @@ public class LlmClient {
 
     private void finishStreamSuccess(SseEmitter emitter,
                                      StringBuilder full,
+                                     AtomicReference<String> latestSources,
                                      AtomicBoolean finished,
                                      AtomicBoolean failed,
                                      Runnable cancelUpstream,
-                                     Consumer<String> onCompleteContent) {
+                                     BiConsumer<String, String> onCompleteWithSources) {
         if (!finished.compareAndSet(false, true)) {
             return;
         }
         cancelUpstream.run();
         sendDoneSafely(emitter);
         completeSafely(emitter);
-        if (!failed.get() && onCompleteContent != null) {
+        if (!failed.get() && onCompleteWithSources != null) {
             String content = full.toString();
             if (!content.isBlank()) {
                 try {
-                    onCompleteContent.accept(content);
+                    onCompleteWithSources.accept(content, latestSources.get());
                 } catch (Exception ex) {
                     log.error("AI 导诊流式结果异步落库失败: {}", ex.getMessage(), ex);
                 }
@@ -471,6 +676,10 @@ public class LlmClient {
             String statusMsg = extractStatus(raw);
             return statusMsg.isEmpty() ? null : AgentStreamEvent.status(statusMsg);
         }
+        if ("sources".equals(eventName)) {
+            String sourcesJson = extractSourcesJson(raw);
+            return sourcesJson == null ? null : AgentStreamEvent.sources(sourcesJson);
+        }
         if ("error".equals(eventName)) {
             return AgentStreamEvent.error(extractError(raw));
         }
@@ -497,6 +706,24 @@ public class LlmClient {
             }
         }
         return trimmed;
+    }
+
+    private String extractSourcesJson(String raw) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(trimmed);
+            if (node.isObject() && node.has("sources") && node.get("sources").isArray()) {
+                return objectMapper.writeValueAsString(node.get("sources"));
+            }
+            if (node.isArray()) {
+                return objectMapper.writeValueAsString(node);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private String extractError(String raw) {

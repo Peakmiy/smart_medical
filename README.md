@@ -30,12 +30,14 @@ docker compose up -d
 ### 3. 复制本地配置文件（均已被 `.gitignore` 忽略，不会互相覆盖）
 
 1. **Java 后端**：复制 `smart_medical_system/src/main/resources/application-local.yml.example` 为 `application-local.yml`（默认指向 Docker 的 `localhost:3306` 和 `localhost:6379`）。
-2. **Python Agent**：复制 `smart_medical_agent/.env.example` 为 `.env`，填入 `DEEPSEEK_API_KEY` 和 `TAVILY_API_KEY`。
+2. **Python Agent**：复制 `smart_medical_agent/.env.example` 为 `.env`，填入 `DEEPSEEK_API_KEY`、`EMBEDDING_API_KEY`（阿里云百炼 DashScope Key，用于 RAG 向量化与检索）和 `TAVILY_API_KEY`（联网科普兜底）。
 3. **Vue 前端**：复制 `smart_medical_vue3/.env.example` 为 `.env`。
 
 ### 4. 启动三端服务
 
 - **Java 后端（JDK 17，端口 8080）**：在 IntelliJ IDEA 中将 Project SDK 设为 JDK 17 后运行 `SmartMedicalSystemApplication`（或执行 `./mvnw spring-boot:run`）。
+  - 首次启动若 `knowledge_document` 表为空，后端会自动导入内置的 16 篇院内医疗种子知识文档（覆盖 18 科室分诊红旗、40 种院内药品说明书及本院挂号/退号/检查/取药规则）。
+  - 老数据库升级请先执行 `smart_medical_system/src/main/resources/db/migration_rag_knowledge.sql`。
 - **Python Agent（Python 3.13，端口 8001）**：
   ```bash
   cd smart_medical_agent
@@ -48,3 +50,14 @@ docker compose up -d
   npm ci
   npm run dev
   ```
+
+### 5. 初始化 RAG 向量库与运行评测实验
+
+1. 登录管理后台（`/admin/login`）进入 **「知识库管理」**，点击 **「全量重建向量索引」** 即可将内置 16 篇知识文档切分并向量化写入本地 Chroma（`smart_medical_agent/db/chroma/`），并可在页面内上传 `.md/.txt/.pdf` 或在线测试检索命中效果。
+2. 运行 RAG 评测脚本（30 题标准集，输出 `Recall@K`、`MRR`、平均耗时及无/有 RAG 对比报告）：
+   ```bash
+   cd smart_medical_agent
+   uv run python eval/run_rag_eval.py --mode retrieval
+   # 运行无 RAG vs. 有 RAG 生成对比实验：
+   uv run python eval/run_rag_eval.py --mode compare --limit 10
+   ```
